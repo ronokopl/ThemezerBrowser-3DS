@@ -129,14 +129,14 @@ so you can keep both.
 
 - Tap the **TZ / Plaza** button next to the tabs to switch between sites.
 - Everything works the same: preview, BGM, full-screen preview, favorites and the download queue.
-- Theme Plaza only offers search in the app. Its website has sorting (most downloaded, most liked), but the API that apps use doesn't, and the website itself is behind a bot check. Its sound effects can't be previewed.
+- Tap **Top / Liked / New** (the Filter button) to sort Theme Plaza by **Most downloaded** (the default), **Most liked** or **Newest**. Theme Plaza's app API can only list newest first, so the two top lists are a saved snapshot of the website's top 500 ([`plaza_top.json`](plaza_top.json)), refreshed now and then. Searching always shows live results. Theme Plaza sound effects can't be previewed.
 - Theme Plaza limits how fast apps can load things. If you browse very quickly, the app pauses for a moment and tells you.
 
 <br clear="right">
 
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/plaza.png" width="200"><br><sub>Browsing Theme Plaza</sub></td>
+<td align="center"><img src="docs/screenshots/plaza_top.png" width="200"><br><sub>Theme Plaza, most downloaded</sub></td>
 <td align="center"><img src="docs/screenshots/plaza_full.png" width="200"><br><sub>Theme Plaza full preview</sub></td>
 </tr>
 </table>

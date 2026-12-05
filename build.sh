@@ -53,6 +53,6 @@ ARCH="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft"
 if [ -f "$BANNER3D" ]; then BANNER_PIC="-ci $BANNER3D"; else BANNER_PIC="-i assets/banner.png"; fi
 "$BANNERTOOL" makebanner $BANNER_PIC -a assets/banner.wav -o cia/banner.bnr
 "$MAKEROM" -f cia -o $NAME.cia -elf build/$NAME.elf -rsf $RSF \
-	-icon cia/icon.smdh -banner cia/banner.bnr -exefslogo -target t -major 1 -minor 2 -micro 1
+	-icon cia/icon.smdh -banner cia/banner.bnr -exefslogo -target t -major 1 -minor 2 -micro 2
 
 echo "Built $NAME.cia and $NAME.3dsx"

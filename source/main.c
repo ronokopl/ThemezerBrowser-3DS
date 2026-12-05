@@ -171,7 +171,26 @@ static int search_fetch(NetConn *c, Buf *bp, int from, int kind, int pg, const c
 	*its = NULL; *n = -1; *total = *pages = 0;
 	int code = from == SRC_TP ? fetch(c, req, NULL, bp, gen, g, err, errlen, NULL, NULL, 600)
 	                          : fetch(c, API_URL, req, bp, gen, g, err, errlen, NULL, NULL, 600);
-	if (code == 200) {
+	bool top = from == SRC_TP && plaza_is_top_url(req);
+	if (top && code != 200) {
+		// GitHub unreachable: use the copy that ships with the app
+		FILE *f = fopen(PLAZA_TOP_ROMFS, "rb");
+		if (f) {
+			fseek(f, 0, SEEK_END);
+			long sz = ftell(f);
+			fseek(f, 0, SEEK_SET);
+			free(bp->data);
+			bp->data = malloc(sz + 1);
+			bp->len = bp->data ? fread(bp->data, 1, sz, f) : 0;
+			bp->cap = sz + 1;
+			fclose(f);
+			if (bp->len) code = 200;
+		}
+	}
+	if (code == 200 && top) {
+		const char *q = strstr(req, "?sort=");
+		*n = plaza_parse_top(kind, q ? atoi(q + 6) : PLZ_DOWNLOADS, (char *)bp->data, bp->len, pg, its, total, pages, err, errlen);
+	} else if (code == 200) {
 		*n = from == SRC_TP ? plaza_parse_list(kind, (char *)bp->data, bp->len, pg, its, total, pages, err, errlen)
 		                    : api_parse_search(kind, (char *)bp->data, bp->len, its, total, pages, err, errlen);
 	} else if (code > 0) {
@@ -547,12 +566,15 @@ static bool loading;
 static char ui_err[128];
 static GTex thumbs[PER_PAGE];
 
+// Theme Plaza sort per tab (most downloaded by default; comes from the saved top list)
+static int plz_sort[K_COUNT] = { PLZ_DOWNLOADS, PLZ_DOWNLOADS, PLZ_DOWNLOADS };
+
 // GraphQL body (Themezer) or list URL (Theme Plaza) for page pg of the current tab
 static char *search_request(int pg)
 {
 	if (src == SRC_TP) {
 		char *u = malloc(512);
-		if (u) plaza_list_url(kind, filt[kind].query, pg, u, 512);
+		if (u) plaza_list_url(kind, filt[kind].query, plz_sort[kind], pg, u, 512);
 		return u;
 	}
 	return api_build_search(kind, &filt[kind], pg, logged_in);
@@ -1306,7 +1328,11 @@ static void draw_bottom_browse(void)
 		filt[kind].ai || filt[kind].color || filt[kind].tag[0] || filt[kind].top_draw || filt[kind].top_frame ||
 		filt[kind].bot_draw || filt[kind].bot_frame || filt[kind].feat[0] || filt[kind].feat[1] || filt[kind].feat[2] ||
 		filt[kind].feat[3] || filt[kind].feat[4]);
-	button(B_FILTER, I_FILTER, "Filter", active ? 2 : 0);
+	if (src == SRC_TP) {
+		static const char *const lab[PLZ_SORT_COUNT] = { "New", "Top", "Liked" };
+		button(B_FILTER, I_FILTER, lab[plz_sort[kind]], 2);
+	} else
+		button(B_FILTER, I_FILTER, "Filter", active ? 2 : 0);
 	button(B_PREV, I_BACK, NULL, page[kind] > 1 ? 0 : 3);
 	button(B_NEXT, -1, NULL, page[kind] < pages ? 0 : 3);
 	icon(I_PLAY, B_NEXT.x + 16, B_NEXT.y + 14, 10, page[kind] < pages ? C_TEXT : C_DIM2);
@@ -1315,7 +1341,10 @@ static void draw_bottom_browse(void)
 	text_fit(187, 212, 0.46f, C_TEXT, C2D_AlignCenter, 58, m);
 	fmt_count(total, m, sizeof m);
 	char m2[40];
-	snprintf(m2, sizeof m2, "%s found", m);
+	if (src == SRC_TP && plz_sort[kind] != PLZ_NEWEST && !filt[kind].query[0])
+		snprintf(m2, sizeof m2, "top %s", m);
+	else
+		snprintf(m2, sizeof m2, "%s found", m);
 	text_fit(187, 225, 0.36f, C_DIM, C2D_AlignCenter, 60, m2);
 	int p = dl_pending();
 	snprintf(m, sizeof m, p ? "%d" : "Queue", p);
@@ -1589,7 +1618,19 @@ static void row_change(int r, int d)
 
 static void open_filter(void)
 {
-	if (src == SRC_TP) { toast("Theme Plaza has no sorting for apps (website only) - press " G_Y " to search", C_AMBER); sfx_play(S_ERROR); return; }
+	if (src == SRC_TP) {
+		// Theme Plaza: the Filter button cycles the sort order
+		plz_sort[kind] = plz_sort[kind] == PLZ_DOWNLOADS ? PLZ_LIKES : plz_sort[kind] == PLZ_LIKES ? PLZ_NEWEST : PLZ_DOWNLOADS;
+		char m[120];
+		if (plz_sort[kind] != PLZ_NEWEST && filt[kind].query[0])
+			snprintf(m, sizeof m, "Sort: %s (clear the search to see it)", PLZ_SORT_NAME[plz_sort[kind]]);
+		else
+			snprintf(m, sizeof m, "Sort: %s", PLZ_SORT_NAME[plz_sort[kind]]);
+		toast(m, C_PINK);
+		sfx_play(S_TOGGLE);
+		new_search();
+		return;
+	}
 	build_rows();
 	fbackup = filt[kind];
 	fchanged = false;
@@ -2495,6 +2536,9 @@ int main(int argc, char **argv)
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_update", F_OK) == 0) at_step = 200;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_shots", F_OK) == 0) at_step = 300;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_history", F_OK) == 0) at_step = 310;
+#ifdef PLAZA
+			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_plaza", F_OK) == 0) { switch_source(); at_step = 18; at_frames = 0; }
+#endif
 			switch (at_step) {
 			case 300: // README screenshot: most-downloaded splash screens
 				if (at_frames == 2) { mode = M_BROWSE; kind = K_SPLASH; filters_reset(&filt[kind]); filt[kind].nsfw = 1; filt[kind].sort = SORT_DOWNLOADS; new_search(); }

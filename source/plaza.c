@@ -18,8 +18,14 @@ static void url_escape(const char *s, char *out, size_t cap)
 	out[o] = 0;
 }
 
-void plaza_list_url(int kind, const char *query, int page, char *out, size_t cap)
+const char *const PLZ_SORT_NAME[PLZ_SORT_COUNT] = { "Newest", "Most downloaded", "Most liked" };
+
+void plaza_list_url(int kind, const char *query, int sort, int page, char *out, size_t cap)
 {
+	if (sort != PLZ_NEWEST && (!query || !query[0])) {
+		snprintf(out, cap, PLAZA_TOP_URL "?sort=%d", sort); // same file for every page; the query only splits the cache
+		return;
+	}
 	char q[400];
 	url_escape(query ? query : "", q, sizeof q);
 	int ppage = (page - 1) / 3 + 1;
@@ -72,6 +78,32 @@ int plaza_parse_list(int kind, const char *json, size_t len, int page, Item **ou
 	if (n < 0) n = 0;
 	// trim the grid page count on the last list page
 	if (pp && (page - 1) / 3 + 1 == pp) *pages = (pp - 1) * 3 + (n_all + PER_PAGE - 1) / PER_PAGE;
+	Item *its = n ? calloc(n, sizeof *its) : NULL;
+	for (int i = 0; i < n; i++) {
+		char hex[12];
+		snprintf(hex, sizeof hex, "P%lld", (long long)json_integer_value(json_array_get(arr, start + i)));
+		plaza_fill_urls(&its[i], kind, hex);
+	}
+	json_decref(root);
+	*out = its;
+	return n;
+}
+
+int plaza_parse_top(int kind, int sort, const char *json, size_t len, int page, Item **out, int *total, int *pages, char *err, size_t errlen)
+{
+	static const char *const CAT[3] = { "themes", "splashes", "badges" };
+	*out = NULL; *total = 0; *pages = 0;
+	json_error_t je;
+	json_t *root = json_loadb(json, len, 0, &je);
+	if (!root) { snprintf(err, errlen, "The saved Theme Plaza top list is damaged"); return -1; }
+	json_t *arr = json_object_get(json_object_get(root, kind >= 0 && kind < 3 ? CAT[kind] : "themes"),
+	                              sort == PLZ_LIKES ? "most-liked" : "most-downloaded");
+	int n_all = json_is_array(arr) ? (int)json_array_size(arr) : 0;
+	*total = n_all;
+	*pages = (n_all + PER_PAGE - 1) / PER_PAGE;
+	int start = (page - 1) * PER_PAGE, n = n_all - start;
+	if (n > PER_PAGE) n = PER_PAGE;
+	if (n < 0) n = 0;
 	Item *its = n ? calloc(n, sizeof *its) : NULL;
 	for (int i = 0; i < n; i++) {
 		char hex[12];

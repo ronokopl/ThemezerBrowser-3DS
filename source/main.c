@@ -20,12 +20,13 @@
 #include "net.h"
 #include "pair.h"
 #include "plaza.h"
+#include "qr.h"
 #include "sfx.h"
 #include "store.h"
 #include "themesfx.h"
 #include "ui.h"
 
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.1.1"
 #ifndef APP_TITLE
 #define APP_TITLE "Themezer Browser"
 #define APP_FLAVOR "stable"
@@ -1050,8 +1051,8 @@ static void keyboard_cookie(void)
 	static char out[2048];
 	SwkbdState kb;
 	swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, sizeof out - 1);
-	swkbdSetHintText(&kb, "Paste/type your themezer.net cookie");
-	if (swkbdInputText(&kb, out, sizeof out) == SWKBD_BUTTON_CONFIRM && strchr(out, '=')) {
+	swkbdSetHintText(&kb, "connect.sid cookie value (s%3A...)");
+	if (swkbdInputText(&kb, out, sizeof out) == SWKBD_BUTTON_CONFIRM && (pair_tidy(out), out[0])) {
 		snprintf(g_pair_cookie, sizeof g_pair_cookie, "%s", out);
 		request_me(out);
 		toast("Checking your session...", C_DIM);
@@ -1587,7 +1588,7 @@ static void row_change(int r, int d)
 
 static void open_filter(void)
 {
-	if (src == SRC_TP) { toast("Theme Plaza only has search: press " G_Y " to search", C_AMBER); sfx_play(S_ERROR); return; }
+	if (src == SRC_TP) { toast("Theme Plaza has no sorting for apps (website only) - press " G_Y " to search", C_AMBER); sfx_play(S_ERROR); return; }
 	build_rows();
 	fbackup = filt[kind];
 	fchanged = false;
@@ -2027,8 +2028,42 @@ static void badges_input(u32 down, touchPosition tp)
 
 // ================================================================ ABOUT
 static Rect B_AB_BACK = { 2, 2, 64, 24 };
+static Rect B_AB_WEB = { 132, 128, 180, 44 };
 
-static void open_about(void) { mode = M_ABOUT; sfx_play(S_OPEN); }
+// draws a QR code with its white quiet zone; s = pixels per module
+static void draw_qr(const uint8_t *m, int n, float x, float y, float s)
+{
+	float tot = (n + 8) * s;
+	rrect(x, y, tot, tot, 6, C2D_Color32(255, 255, 255, 255));
+	u32 dark = C2D_Color32(16, 16, 24, 255);
+	for (int r = 0; r < n; r++)
+		for (int c = 0; c < n;) {
+			if (!m[r * QR_MAX + c]) { c++; continue; }
+			int e = c;
+			while (e < n && m[r * QR_MAX + e]) e++;
+			rect(x + (4 + c) * s, y + (4 + r) * s, (e - c) * s, s, dark);
+			c = e;
+		}
+}
+
+static uint8_t about_qr[QR_MAX * QR_MAX];
+static int about_qr_n = -1;
+
+static void open_about(void)
+{
+	mode = M_ABOUT;
+	sfx_play(S_OPEN);
+	if (about_qr_n < 0) about_qr_n = qr_encode("https://" GITHUB_URL, about_qr);
+}
+
+// opens a page in the 3DS Internet Browser (the app is suspended and resumes when it closes)
+static void open_in_browser(const char *url)
+{
+	static char buf[0x400];
+	memset(buf, 0, sizeof buf);
+	snprintf(buf, sizeof buf, "%s", url);
+	aptLaunchSystemApplet(APPID_WEB, buf, sizeof buf, 0);
+}
 
 static void draw_top_about(void)
 {
@@ -2044,7 +2079,7 @@ static void draw_top_about(void)
 	text(200, 174, 0.4f, C_DIM2, C2D_AlignCenter, "Content from themezer.net" APP_EXTRA_CREDIT " - all items belong to their creators.");
 	text(200, 188, 0.4f, C_DIM2, C2D_AlignCenter, "Installs for Anemone3DS. Unofficial and not affiliated with any site.");
 	rect(0, 214, 400, 26, rgba(P_BG, 0xe0));
-	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter, G_B " back");
+	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter, G_A " open in 3DS browser   " G_B " back");
 }
 
 static void draw_bottom_about(void)
@@ -2052,14 +2087,17 @@ static void draw_bottom_about(void)
 	background(320, 240);
 	button(B_AB_BACK, I_BACK, "Back", 0);
 	text(76, 5, 0.54f, C_TEXT, 0, "About");
-	text(160, 60, 0.46f, C_TEXT, C2D_AlignCenter, "Open this on your phone or PC:");
-	rrect(10, 80, 300, 40, 12, rgba(P_ACC_DARK, 255));
-	text_fit(160, 90, 0.5f, C_GREEN_L, C2D_AlignCenter, 290, "https://" GITHUB_URL);
-	text(160, 140, 0.42f, C_DIM, C2D_AlignCenter, "Made with devkitPro, citro2d, libcurl,");
-	text(160, 156, 0.42f, C_DIM, C2D_AlignCenter, "jansson, libjpeg-turbo, libpng & Tremor.");
+	if (about_qr_n > 0) draw_qr(about_qr, about_qr_n, 10, 36, 3);
+	text(222, 40, 0.46f, C_TEXT, C2D_AlignCenter, "Scan with your phone");
+	text(222, 58, 0.42f, C_DIM, C2D_AlignCenter, "or open it here:");
+	text(222, 80, 0.42f, C_GREEN_L, C2D_AlignCenter, "github.com/ronokopl/");
+	text(222, 96, 0.42f, C_GREEN_L, C2D_AlignCenter, "ThemezerBrowser-3DS");
+	button(B_AB_WEB, I_LINK, "Open in 3DS browser", 1);
+	text(160, 186, 0.4f, C_DIM, C2D_AlignCenter, "Made with devkitPro, citro2d, libcurl, jansson,");
+	text(160, 200, 0.4f, C_DIM, C2D_AlignCenter, "libjpeg-turbo, libpng & Tremor.");
 	char m[64];
 	snprintf(m, sizeof m, "Picture cache: %.1f MB", cache_used() / 1048576.0f);
-	text(160, 190, 0.4f, C_DIM2, C2D_AlignCenter, m);
+	text(160, 220, 0.38f, C_DIM2, C2D_AlignCenter, m);
 }
 
 // ================================================================ LISTS (favorites / history)
@@ -2174,14 +2212,18 @@ static void draw_bottom_list(void)
 
 // ================================================================ ACCOUNT (pairing)
 static Rect B_A_BACK = { 2, 2, 64, 24 };
-static Rect B_A_TYPE = { 10, 170, 300, 30 }, B_A_OUT = { 10, 170, 300, 30 };
-static char my_ip[32];
+static Rect B_A_TYPE = { 10, 176, 300, 30 }, B_A_OUT = { 10, 170, 300, 30 };
+static char my_ip[32], pair_url[64];
 static bool pair_ok;
+static uint8_t pair_qr[QR_MAX * QR_MAX];
+static int pair_qr_n;
 
 void open_account(void)
 {
 	mode = M_ACCOUNT;
 	net_local_ip(my_ip, sizeof my_ip);
+	snprintf(pair_url, sizeof pair_url, "http://%s:%d", my_ip, PAIR_PORT);
+	pair_qr_n = strcmp(my_ip, "0.0.0.0") ? qr_encode(pair_url, pair_qr) : 0;
 	pair_ok = logged_in ? false : pair_start();
 	sfx_play(S_OPEN);
 }
@@ -2209,17 +2251,16 @@ static void draw_top_account(void)
 		          "NSFW items now show up in every tab. Use Filter > Adult content to hide them or show only them. "
 		          "If none appear, set Adult content to Shown in your account settings on themezer.net.");
 	} else {
-		text_wrap(14, 60, 0.44f, C_DIM, 372, 3,
-		          "Themezer's login needs a captcha that only a full browser can solve, so you log in once on another "
-		          "device and send the session to your 3DS. You only have to do this once.");
-		rrect(14, 104, 372, 58, 12, C_CARD);
-		text(26, 110, 0.44f, C_DIM, 0, "On a phone or PC on the same Wi-Fi, open:");
-		char url[64];
-		snprintf(url, sizeof url, "http://%s:%d", my_ip, PAIR_PORT);
-		text(200, 128, 0.85f, C_GREEN_L, C2D_AlignCenter, url);
-		text_wrap(14, 170, 0.42f, C_DIM2, 372, 3,
-		          "That page walks you through it: log in on themezer.net (Google / Discord / email), copy your session "
-		          "cookie, paste it, done. It never leaves your network except to go to Themezer.");
+		text_wrap(14, 58, 0.44f, C_DIM, 372, 2,
+		          "Themezer's login has a captcha the 3DS can't solve, so you log in once on your phone or PC "
+		          "and send the login to your 3DS.");
+		rrect(14, 92, 372, 58, 12, C_CARD);
+		text(26, 97, 0.44f, C_DIM, 0, "Scan the QR code below, or open on the same Wi-Fi:");
+		text(200, 114, 0.85f, C_GREEN_L, C2D_AlignCenter, pair_url);
+		text_wrap(14, 156, 0.4f, C_DIM2, 372, 4,
+		          "This is your own 3DS's address on your home network, so it's different for everyone. "
+		          "Type it with http:// (not https). If the page won't open: check both devices are on the same Wi-Fi "
+		          "(not mobile data or a guest network), and keep this screen open.");
 	}
 	draw_toast(214);
 }
@@ -2235,16 +2276,22 @@ static void draw_bottom_account(void)
 		text(160, 120, 0.45f, C_DIM, C2D_AlignCenter, "Session saved on this 3DS");
 		button(B_A_OUT, I_EXIT, "Log out", 4);
 	} else {
+		if (pair_qr_n > 0) draw_qr(pair_qr, pair_qr_n, 8, 32, 4);
+		float cx = pair_qr_n > 0 ? 8 + (pair_qr_n + 8) * 4 + (320 - 8 - (pair_qr_n + 8) * 4) / 2 : 160;
+		float mw = pair_qr_n > 0 ? 320 - 16 - (pair_qr_n + 8) * 4 : 300;
 		if (pair_ok) {
-			spinner(160, 70, 14, C_GREEN);
-			text(160, 92, 0.5f, C_TEXT, C2D_AlignCenter, g_pair_cookie[0] ? "Checking your session..." : "Waiting for your phone/PC...");
-			text(160, 112, 0.44f, C_DIM, C2D_AlignCenter, "Keep this screen open while you pair.");
+			spinner(cx, 60, 14, C_GREEN);
+			text_fit(cx, 82, 0.48f, C_TEXT, C2D_AlignCenter, mw, g_pair_cookie[0] ? "Checking..." : "Waiting for your");
+			text_fit(cx, 100, 0.48f, C_TEXT, C2D_AlignCenter, mw, g_pair_cookie[0] ? "" : "phone or PC");
+			text_fit(cx, 128, 0.4f, C_DIM, C2D_AlignCenter, mw, "Keep this screen open");
 		} else {
-			icon(I_X, 160, 70, 24, C_RED);
-			text(160, 92, 0.5f, C_TEXT, C2D_AlignCenter, "Couldn't start the pairing server");
-			text(160, 112, 0.44f, C_DIM, C2D_AlignCenter, "Is Wi-Fi on? You can still type the cookie.");
+			icon(I_X, cx, 60, 24, C_RED);
+			text_fit(cx, 82, 0.46f, C_TEXT, C2D_AlignCenter, mw, "Pairing server");
+			text_fit(cx, 100, 0.46f, C_TEXT, C2D_AlignCenter, mw, "didn't start");
+			text_fit(cx, 128, 0.4f, C_DIM, C2D_AlignCenter, mw, "Is Wi-Fi on?");
 		}
 		button(B_A_TYPE, -1, "Type the cookie on the 3DS instead", 0);
+		text(160, 214, 0.38f, C_DIM2, C2D_AlignCenter, "connect.sid value from themezer.net");
 	}
 }
 
@@ -2356,7 +2403,14 @@ int main(void)
 			bool thumbs_done = !loading;
 			for (int i = 0; i < nitems; i++) if (items[i].tstate != T_SHOWN && items[i].tstate != T_FAIL) thumbs_done = false;
 			bool settled = thumbs_done && !pv_loading;
+			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_pair", F_OK) == 0) at_step = 100;
 			switch (at_step) {
+			case 100: // pairing test: keep the account screen open; a host script talks to port 8080
+				if (at_frames == 2) { open_account(); at_log("pair url %s", pair_url); at_log("pair server %s", pair_ok ? "up" : "FAILED"); }
+				if (at_frames == 120) { at_dump("account"); open_about(); }
+				if (at_frames == 150) { at_dump("about"); open_account(); }
+				if (at_frames > 60 * 90) { at_log("done%s", ""); quit = true; }
+				break;
 			case 0: if ((settled && at_frames > 30) || at_frames > 60 * 60) { at_dump("browse"); sel = 5; at_step++; at_frames = 0; } break;
 			case 1: if ((!pv_loading && at_frames > 40) || at_frames > 60 * 20) { at_dump("browse_sel"); open_filter(); filt[kind].feat[F_BGM] = TRI_YES; fsel = 2; at_step++; at_frames = 0; } break;
 			case 2: if (at_frames > 10) { at_dump("filter"); close_filter(); at_step++; at_frames = 0; } break;
@@ -2589,6 +2643,7 @@ int main(void)
 		case M_BADGES: badges_input(down, tp); break;
 		case M_ABOUT:
 			if ((down & KEY_B) || ((down & KEY_TOUCH) && hit(B_AB_BACK, tp))) { mode = M_MENU; sfx_play(S_BACK); }
+			else if ((down & KEY_A) || ((down & KEY_TOUCH) && hit(B_AB_WEB, tp))) { sfx_play(S_SELECT); open_in_browser("https://" GITHUB_URL); }
 			break;
 		case M_LIST: {
 			int old = lsel;
@@ -2639,8 +2694,15 @@ int main(void)
 
 		// preview of the selected grid item (after the cursor rests briefly)
 		if (mode == M_BROWSE && nitems && sel < nitems) {
-			if (sel != prev_sel) { prev_sel = sel; pv_idle = 0; }
-			if (++pv_idle == 2) request_preview(items[sel].sd[0] ? items[sel].sd : items[sel].thumb);
+			// restart the short rest timer whenever the wanted picture changes:
+			// a new cursor position, but also a new page with the same cursor
+			static char pv_last[sizeof pv_want];
+			const char *u = items[sel].sd[0] ? items[sel].sd : items[sel].thumb;
+			if (sel != prev_sel || strcmp(u, pv_last)) {
+				prev_sel = sel; pv_idle = 0;
+				snprintf(pv_last, sizeof pv_last, "%s", u);
+			}
+			if (++pv_idle == 2) request_preview(u);
 		} else if ((mode == M_DETAIL || mode == M_SFX) && (det.sd[0] || det.thumb[0])) {
 			request_preview(det.sd[0] ? det.sd : det.thumb);
 		} else if (mode == M_LIST && cur_list->n) {

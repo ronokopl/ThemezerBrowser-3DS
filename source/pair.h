@@ -13,3 +13,5 @@ bool pair_running(void);
 bool pair_poll(char *out, size_t cap);
 // Tell the waiting browser how verification went (shown on its next refresh of /status).
 void pair_set_status(const char *msg);
+// Turns a pasted value / cookie pair / whole cookie header into "connect.sid=<value>".
+void pair_tidy(char *s);

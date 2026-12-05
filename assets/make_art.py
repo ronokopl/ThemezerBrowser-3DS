@@ -2,7 +2,7 @@
   icon.png (48x48 HOME Menu icon), banner.png (flat 256x128 fallback banner),
   banner_logo_3d.png (source for the voxel 3D banner, see tools/gen_banner3d.py),
   banner_chiptune.wav / banner_chill.wav / banner_shop.wav (banner jingles, ~2.9 s each),
-  banner.wav (copy of the chosen jingle; pass its name as argv[1]).
+  banner.wav (the chosen jingle as 32 kHz stereo for the HOME Menu; pass its name as argv[1]).
 
   python assets/make_art.py [chiptune|chill|shop|lofi|arcade|dreamy|funk|kawaii|synthwave|orchestral|tropical|space|jazzy]
 """
@@ -490,6 +490,22 @@ SONGS = {"chiptune": song_chiptune, "chill": song_chill, "shop": song_shop,
          "tropical": song_tropical, "space": song_space, "jazzy": song_jazzy}
 
 
+def write_banner_wav(src, dst, rate=32000, max_s=2.8):
+    """HOME Menu banner audio: the 3DS only plays it as 16-bit STEREO PCM under 3 s,
+    so the mono jingle is resampled and duplicated into two channels."""
+    with wave.open(str(src)) as w:
+        sr = w.getframerate()
+        mono = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float64)
+    n = min(int(len(mono) * rate / sr), int(max_s * rate))
+    t = np.arange(n) * (sr / rate)
+    out = np.interp(t, np.arange(len(mono)), mono)
+    fade = min(n, int(0.05 * rate))
+    out[-fade:] *= np.linspace(1, 0, fade)
+    st = np.repeat(np.clip(out, -32768, 32767).astype("<i2")[:, None], 2, axis=1)
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate); w.writeframes(st.tobytes())
+
+
 def write_wav(path, data):
     pcm = (np.clip(data, -1, 1) * 30000).astype("<i2")
     with wave.open(str(path), "wb") as w:
@@ -501,5 +517,5 @@ if __name__ == "__main__":
     for name, fn in SONGS.items():
         write_wav(OUT / f"banner_{name}.wav", fn())
     pick = sys.argv[1] if len(sys.argv) > 1 else "chiptune"
-    shutil.copy(OUT / f"banner_{pick}.wav", OUT / "banner.wav")
+    write_banner_wav(OUT / f"banner_{pick}.wav", OUT / "banner.wav")
     print("art written to", OUT, "- banner.wav =", pick)

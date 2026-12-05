@@ -29,25 +29,27 @@ static const char PAGE_HEAD[] =
 	"</style></head><body><div class=w>";
 
 static const char PAGE_FORM[] =
-	"<h1>Pair <b>Themezer Browser</b> on your 3DS</h1>"
+	"<h1>Log in <b>Themezer Browser</b> on your 3DS</h1>"
 	"<p class=m>Themezer's login has a captcha that only a full browser can solve, so you log in here once "
-	"and hand your session to the 3DS. It is sent only to your 3DS on your local network, and the 3DS only ever "
-	"sends it back to api.themezer.net.</p>"
-	"<div class=c><b>1. Log in</b><ol><li>On a PC (or Android with Kiwi Browser), open "
-	"<a style='color:#0ab379' href='https://themezer.net' target=_blank>themezer.net</a> and log in "
-	"(Google, Discord or email all work).</li>"
-	"<li>To see adult content, open your account settings there and set <b>Adult content</b> to <i>Shown</i>.</li></ol></div>"
-	"<div class=c><b>2. Copy your session</b><ol>"
-	"<li>On the Themezer tab press <code>F12</code> and open the <b>Network</b> tab.</li>"
-	"<li>Reload the page, type <code>graphql</code> into the filter box, and click any request to "
-	"<code>api.themezer.net/graphql</code>.</li>"
-	"<li>Under <b>Request Headers</b>, find <code>cookie:</code>. Right-click it, choose <i>Copy value</i>, and paste it below.</li>"
-	"</ol><p class=m>Alternative: in <b>Application &rarr; Cookies</b>, copy every <code>name=value</code> pair for "
-	"themezer.net, separated by <code>; </code>.</p></div>"
+	"and hand your login cookie to the 3DS. It only goes to your 3DS on your own Wi-Fi, and the 3DS only ever "
+	"sends it to api.themezer.net.</p>"
+	"<div class=c><b>1. Log in on themezer.net</b><ol>"
+	"<li>Open <a style='color:#0ab379' href='https://themezer.net' target=_blank>themezer.net</a> in a new tab and log in.</li>"
+	"<li>To see adult content, set <b>Adult content</b> to <i>Shown</i> in your account settings there.</li></ol></div>"
+	"<div class=c><b>2. Copy the <code>connect.sid</code> cookie</b>"
+	"<p><b>PC (Chrome / Edge / Firefox):</b></p><ol>"
+	"<li>On the Themezer tab press <code>F12</code> (or <code>Ctrl+Shift+I</code>).</li>"
+	"<li>Chrome/Edge: <b>Application</b> tab &rarr; <b>Cookies</b>. Firefox: <b>Storage</b> tab &rarr; <b>Cookies</b>.</li>"
+	"<li>Click <code>https://themezer.net</code> (or <code>api.themezer.net</code>), find the row named "
+	"<code>connect.sid</code>, double-click its <b>Value</b> and copy it (it starts with <code>s%3A</code>).</li></ol>"
+	"<p><b>Android:</b> use <i>Kiwi Browser</i> (has the same F12 tools in its menu) or Firefox with the "
+	"<i>Cookie-Editor</i> add-on, then copy <code>connect.sid</code> the same way.</p>"
+	"<p class=m>iPhone/iPad browsers can't show cookies, so use a PC for this one-time step. "
+	"Pasting the whole <code>cookie:</code> header from the Network tab also works.</p></div>"
 	"<form class=c method=post action=/pair><b>3. Paste it here</b>"
-	"<textarea name=cookie placeholder='name=value; name2=value2; ...' required></textarea>"
+	"<textarea name=cookie placeholder='s%3A...' required></textarea>"
 	"<button>Send to my 3DS</button></form>"
-	"<p class=m>Your 3DS checks the session right away and tells you whether it worked.</p>";
+	"<p class=m>Your 3DS checks it right away and tells you whether it worked.</p>";
 
 static const char PAGE_SENT[] =
 	"<h1>Sent to your <b>3DS</b></h1><div class=c><p id=s>%s</p></div>"
@@ -66,8 +68,8 @@ bool pair_start(void)
 	struct sockaddr_in a = { 0 };
 	a.sin_family = AF_INET;
 	a.sin_port = htons(PAIR_PORT);
-	a.sin_addr.s_addr = gethostid();
-	if (bind(srv, (struct sockaddr *)&a, sizeof a) != 0 || listen(srv, 2) != 0) {
+	a.sin_addr.s_addr = INADDR_ANY;
+	if (bind(srv, (struct sockaddr *)&a, sizeof a) != 0 || listen(srv, 4) != 0) {
 		close(srv);
 		srv = -1;
 		return false;
@@ -98,13 +100,31 @@ static void send_all(int s, const char *d, size_t n)
 	}
 }
 
-static void reply(int s, const char *type, const char *body)
+static void reply_code(int s, const char *code, const char *type, const char *body)
 {
-	char hdr[160];
-	int n = snprintf(hdr, sizeof hdr, "HTTP/1.1 200 OK\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %u\r\n"
-	                 "Cache-Control: no-store\r\nConnection: close\r\n\r\n", type, (unsigned)strlen(body));
+	char hdr[200];
+	int n = snprintf(hdr, sizeof hdr, "HTTP/1.1 %s\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %u\r\n"
+	                 "Cache-Control: no-store\r\nConnection: close\r\n\r\n", code, type, (unsigned)strlen(body));
 	send_all(s, hdr, n);
 	send_all(s, body, strlen(body));
+}
+
+static void reply(int s, const char *type, const char *body) { reply_code(s, "200 OK", type, body); }
+
+// Closing right after send() can make the 3DS drop data that hasn't left yet (the browser then
+// shows "connection reset"), so finish the write side first and let the other end close.
+static void finish(int c)
+{
+	shutdown(c, SHUT_WR);
+	char junk[256];
+	u64 t0 = osGetTime();
+	while (osGetTime() - t0 < 500) {
+		int k = recv(c, junk, sizeof junk, 0);
+		if (k == 0) break;
+		if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK) break;
+		if (k < 0) svcSleepThread(5 * 1000 * 1000LL);
+	}
+	close(c);
 }
 
 static int hexv(int c)
@@ -126,8 +146,26 @@ static void url_decode(const char *s, char *out, size_t cap)
 	out[o] = 0;
 }
 
-// Normalizes what people paste: strips "cookie:" prefixes, newlines and surrounding spaces.
-static void tidy(char *s)
+// Normalizes what people paste into "connect.sid=<value>": accepts the bare value, a single
+// name=value pair or a whole "cookie:" header (only connect.sid is kept from that).
+static void tidy_raw(char *s);
+void pair_tidy(char *s)
+{
+	tidy_raw(s);
+	char *p = strstr(s, "connect.sid=");
+	if (p) {
+		char *e = strchr(p, ';');
+		size_t n = e ? (size_t)(e - p) : strlen(p);
+		memmove(s, p, n);
+		s[n] = 0;
+	} else if (!strchr(s, '=') && s[0]) {
+		size_t n = strlen(s);
+		memmove(s + 12, s, n + 1);
+		memcpy(s, "connect.sid=", 12);
+	}
+}
+
+static void tidy_raw(char *s)
 {
 	char *p = s;
 	while (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t') p++;
@@ -183,7 +221,7 @@ bool pair_poll(char *out, size_t cap)
 		char *v = body ? strstr(body, "cookie=") : NULL;
 		if (v) {
 			url_decode(v + 7, out, cap);
-			tidy(out);
+			pair_tidy(out);
 			got = out[0] != 0 && strchr(out, '=') != NULL;
 		}
 		snprintf(status, sizeof status, got ? "Checking your session on the 3DS..." :
@@ -196,10 +234,12 @@ bool pair_poll(char *out, size_t cap)
 		reply(c, "text/html", page);
 	} else if (!strncmp(req, "GET /status", 11)) {
 		reply(c, "text/plain", status);
+	} else if (!strncmp(req, "GET /favicon", 12)) {
+		reply_code(c, "404 Not Found", "text/plain", "");
 	} else {
 		snprintf(page, sizeof page, "%s%s%s", PAGE_HEAD, PAGE_FORM, PAGE_TAIL);
 		reply(c, "text/html", page);
 	}
-	close(c);
+	finish(c);
 	return got;
 }

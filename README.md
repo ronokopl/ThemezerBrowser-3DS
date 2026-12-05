@@ -95,11 +95,16 @@ Then find *Themezer Browser* in that store and install it. Updates show up there
 
 ### Seeing NSFW items (optional)
 
-Themezer hides adult content unless you're logged in, and its login has a captcha a 3DS can't solve. The app gets around this with a one-time pairing instead:
+Themezer hides adult content unless you're logged in, and its login has a captcha a 3DS can't solve. So you log in once on your phone or PC and send the login to your 3DS:
 
-1. Open **Menu → Account / NSFW login** on your 3DS. It shows a web address like `http://192.168.x.x:8080`.
-2. Open that address on your phone or PC (on the same Wi-Fi) and follow the steps there. You log in on themezer.net as usual and paste your session in.
+1. Open **Menu → Account / NSFW login** on your 3DS. It shows a **QR code** and an address like `http://192.168.x.x:8080`.
+   That's your own 3DS's address on your home Wi-Fi, so it's different for everyone.
+2. Scan the QR code (or type the address, with `http://`) on a phone or PC **on the same Wi-Fi**. The page that opens walks you through it:
+   log in on themezer.net, copy the `connect.sid` cookie (PC: press F12 → *Application* / *Storage* → *Cookies*), and paste it in.
 3. Done. Your 3DS stays logged in. You can log out from the same screen at any time.
+
+> **Phones:** iPhone browsers can't show cookies, so use a PC for this one-time step. On Android, Kiwi Browser (has F12 tools) or Firefox with the *Cookie-Editor* add-on work.
+> You can also type the `connect.sid` value straight into the 3DS keyboard.
 
 ### Putting badges on your HOME Menu (experimental)
 
@@ -118,7 +123,7 @@ so you can keep both.
 
 - Tap the **TZ / Plaza** button next to the tabs to switch between sites.
 - Everything works the same: preview, BGM, full-screen preview, favorites and the download queue.
-- Theme Plaza only offers search (no filters), and its sound effects can't be previewed.
+- Theme Plaza only offers search in the app. Its website has sorting (most downloaded, most liked), but the API that apps use doesn't, and the website itself is behind a bot check. Its sound effects can't be previewed.
 - Theme Plaza limits how fast apps can load things. If you browse very quickly, the app pauses for a moment and tells you.
 
 <br clear="right">
@@ -140,6 +145,9 @@ Check that your 3DS is connected to the internet. Press **A** to try again.
 
 **Can I log in with Google, or on the 3DS itself?**
 Not directly. Themezer's login needs a captcha that the 3DS browser can't handle, so the app uses the one-time pairing described above.
+
+**The pairing page won't open on my phone.**
+Make sure the phone is on the same Wi-Fi as the 3DS (not mobile data or a guest network), type `http://` in front of the address, and keep the Account screen open on the 3DS.
 
 **The badge install went wrong!**
 Open **Menu → Install badges to HOME Menu → Restore original badges**, then restart.

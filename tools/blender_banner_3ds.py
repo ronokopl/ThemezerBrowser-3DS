@@ -364,7 +364,12 @@ def main():
         parts.append((m, c, t['width'], t['depth'], t['z']))
     if parts:
         title, _ = bb2.voxel_object('title', parts)
-        title.parent = common
+        # The title gets its own animation track that holds it still. Without a track the 3DS HOME Menu
+        # moved it along with the animated parts; an explicit "stand here" track pins it in place.
+        hold = empty('title_hold', common, (0, 0, 0))
+        title.parent = hold
+        bake(hold, lambda f: {'location': (0, 0, 0.0001 * (f // KEY_STEP % 2)), 'rotation_euler': (0, 0, 0),
+                              'scale': (1, 1, 1)})
 
     bpy.ops.export_scene.gltf(filepath=cfg['out_glb'], export_format='GLB', export_yup=True,
                               export_animations=True, export_cameras=False, export_lights=False,

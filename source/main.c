@@ -34,6 +34,7 @@
 #define APP_EXTRA_CREDIT ""
 #endif
 #define GITHUB_URL "github.com/ronokopl/ThemezerBrowser-3DS"
+#define PATREON_URL "patreon.com/ronokopl"
 #define COLS 4
 #define ROWS 2
 #define GRID_Y 30
@@ -1858,9 +1859,11 @@ static void draw_bottom_queue(void)
 }
 
 // ================================================================ MENU
-enum { MI_FAVS, MI_HIST, MI_QUEUE, MI_ACCOUNT, MI_THEME, MI_SOUND, MI_SFX, MI_BGM, MI_BADGES, MI_UPDATE, MI_ABOUT, MI_EXIT, MI_COUNT };
+enum { MI_FAVS, MI_HIST, MI_QUEUE, MI_ACCOUNT, MI_THEME, MI_SOUND, MI_SFX, MI_BGM, MI_BADGES, MI_PATREON, MI_ABOUT, MI_EXIT, MI_COUNT };
+static Rect B_M_UPD = { 192, 2, 126, 24 };
 static int msel, mscroll;
 static void open_update(void);
+static void open_about_link(int which);
 static float at_t0;
 #define MN_TOP 28
 #define MN_H 26
@@ -1889,7 +1892,7 @@ static void draw_top_menu(void)
 		text(200, 182, 0.4f, C_DIM2, C2D_AlignCenter, "Not affiliated with Themezer. Content belongs to its creators.");
 	}
 	rect(0, 214, 400, 26, rgba(P_BG, 0xe0));
-	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter, msel == MI_THEME ? G_DPAD " change theme   " G_A " next   " G_B " back" : G_A " select   " G_B " back   START again to exit");
+	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter, msel == MI_THEME ? G_DPAD " change theme   " G_A " next   " G_B " back" : G_A " select   " G_Y " updates   " G_B " back   START: exit");
 	draw_toast(190);
 }
 
@@ -1897,14 +1900,26 @@ static void draw_bottom_menu(void)
 {
 	background(320, 240);
 	text(10, 5, 0.58f, C_TEXT, 0, "Menu & settings");
-	static const int ic[MI_COUNT] = { I_HEART, I_CHECK, I_DOWNLOAD, I_USER, I_STAR, I_SOUND, I_SOUND, I_MUSIC, I_BADGE, I_DOWNLOAD, I_INFO, I_EXIT };
+	// always-visible update button, bright amber; pulses when a new version is out
+	{
+		bool avail = g_up.state == UP_AVAILABLE, done = g_up.state == UP_DONE;
+		float pulse = avail ? 0.5f + 0.5f * sinf(g_time * 5) : 0;
+		if (avail) rrect(B_M_UPD.x - 2, B_M_UPD.y - 2, B_M_UPD.w + 4, B_M_UPD.h + 4, 14, C2D_Color32(255, 200, 60, (u8)(90 + 120 * pulse)));
+		rrect2(B_M_UPD.x, B_M_UPD.y, B_M_UPD.w, B_M_UPD.h, 12, C2D_Color32(255, 196, 52, 255), C2D_Color32(234, 120, 20, 255));
+		const char *lab = avail ? "Update now!" : done ? "Restart app" : update_busy() ? "Checking..." : "Updates";
+		u32 dark = C2D_Color32(40, 22, 4, 255);
+		icon(I_DOWNLOAD, B_M_UPD.x + 14, B_M_UPD.y + 12, 11, dark);
+		text_fit(B_M_UPD.x + 24, B_M_UPD.y + 4, 0.5f, dark, 0, B_M_UPD.w - 30, lab);
+		if (avail) { circle(B_M_UPD.x + B_M_UPD.w - 4, B_M_UPD.y + 3, 5, C_RED); }
+	}
+	static const int ic[MI_COUNT] = { I_HEART, I_CHECK, I_DOWNLOAD, I_USER, I_STAR, I_SOUND, I_SOUND, I_MUSIC, I_BADGE, I_HEART, I_INFO, I_EXIT };
 	if (msel < mscroll) mscroll = msel;
 	if (msel >= mscroll + MN_VIS) mscroll = msel - MN_VIS + 1;
 	for (int i = mscroll; i < MI_COUNT && i < mscroll + MN_VIS; i++) {
 		float y = MN_TOP + (i - mscroll) * MN_H;
 		bool s = i == msel;
 		rrect(4, y, 306, MN_H - 3, 9, s ? rgba(P_ACC_DARK, 255) : C_CARD);
-		icon(ic[i], 20, y + 11.5f, 12, i == MI_EXIT ? C_RED : i == MI_BADGES ? C_AMBER : s ? C_GREEN_L : C_DIM);
+		icon(ic[i], 20, y + 11.5f, 12, i == MI_EXIT ? C_RED : i == MI_BADGES ? C_AMBER : i == MI_PATREON ? C_PINK : s ? C_GREEN_L : C_DIM);
 		char lab[64], val[64] = "";
 		switch (i) {
 		case MI_FAVS: snprintf(lab, sizeof lab, "Favorites"); snprintf(val, sizeof val, "%d", g_favs.n); break;
@@ -1916,15 +1931,13 @@ static void draw_bottom_menu(void)
 		case MI_SFX: snprintf(lab, sizeof lab, "UI sounds"); snprintf(val, sizeof val, "%s", g_set.sound_on ? "On" : "Off"); break;
 		case MI_BGM: snprintf(lab, sizeof lab, "Auto-play BGM in details"); snprintf(val, sizeof val, "%s", g_set.autoplay_bgm ? "On" : "Off"); break;
 		case MI_BADGES: snprintf(lab, sizeof lab, "Install badges to HOME Menu"); snprintf(val, sizeof val, "Experimental"); break;
-		case MI_UPDATE: snprintf(lab, sizeof lab, "Check for updates");
-			snprintf(val, sizeof val, "%s", g_up.state == UP_AVAILABLE ? "New version!" : g_up.state == UP_DONE ? "Installed" : g_up.state == UP_LATEST ? "Up to date" : "");
-			break;
+		case MI_PATREON: snprintf(lab, sizeof lab, "Support me on Patreon"); snprintf(val, sizeof val, "Thank you!"); break;
 		case MI_ABOUT: snprintf(lab, sizeof lab, "About & GitHub"); snprintf(val, sizeof val, "v" APP_VERSION); break;
 		default: snprintf(lab, sizeof lab, "Exit"); break;
 		}
 		if (i == MI_THEME) circle(296, y + 11.5f, 5, C_GREEN);
 		text(34, y + 4, 0.48f, i == MI_EXIT ? C_RED : C_TEXT, 0, lab);
-		if (val[0]) text_fit(i == MI_THEME ? 286 : 302, y + 5, 0.44f, i == MI_BADGES ? C_AMBER : s ? C_GREEN_L : C_DIM, C2D_AlignRight, 120, val);
+		if (val[0]) text_fit(i == MI_THEME ? 286 : 302, y + 5, 0.44f, i == MI_BADGES ? C_AMBER : i == MI_PATREON ? C_PINK : s ? C_GREEN_L : C_DIM, C2D_AlignRight, 120, val);
 	}
 	// scroll bar
 	float th = 8 * MN_H * MN_VIS / (float)MI_COUNT, ty = MN_TOP + (MN_VIS * MN_H - th) * mscroll / (float)(MI_COUNT - MN_VIS);
@@ -1964,7 +1977,7 @@ static void menu_activate(int i, bool *quit)
 		break;
 	case MI_BGM: g_set.autoplay_bgm = !g_set.autoplay_bgm; sfx_play(S_TOGGLE); settings_save(); break;
 	case MI_BADGES: open_badges(); break;
-	case MI_UPDATE: open_update(); break;
+	case MI_PATREON: open_about_link(1); break;
 	case MI_ABOUT: open_about(); break;
 	default: *quit = true; break;
 	}
@@ -2076,6 +2089,7 @@ static void badges_input(u32 down, touchPosition tp)
 // ================================================================ ABOUT
 static Rect B_AB_BACK = { 2, 2, 64, 24 };
 static Rect B_AB_WEB = { 132, 128, 180, 44 };
+static Rect B_AB_GH = { 126, 2, 92, 24 }, B_AB_PT = { 222, 2, 96, 24 };
 
 // draws a QR code with its white quiet zone; s = pixels per module
 static void draw_qr(const uint8_t *m, int n, float x, float y, float s)
@@ -2093,15 +2107,26 @@ static void draw_qr(const uint8_t *m, int n, float x, float y, float s)
 		}
 }
 
-static uint8_t about_qr[QR_MAX * QR_MAX];
-static int about_qr_n = -1;
+// About shows two links: 0 = GitHub, 1 = Patreon (each with its own QR code)
+static const char *const ABOUT_URL[2] = { GITHUB_URL, PATREON_URL };
+static uint8_t about_qr[2][QR_MAX * QR_MAX];
+static int about_qr_n[2] = { -1, -1 };
+static int about_link;
 
-static void open_about(void)
+static void open_about_link(int which)
 {
 	mode = M_ABOUT;
 	sfx_play(S_OPEN);
-	if (about_qr_n < 0) about_qr_n = qr_encode("https://" GITHUB_URL, about_qr);
+	about_link = which;
+	for (int i = 0; i < 2; i++)
+		if (about_qr_n[i] < 0) {
+			char u[128];
+			snprintf(u, sizeof u, "https://%s", ABOUT_URL[i]);
+			about_qr_n[i] = qr_encode(u, about_qr[i]);
+		}
 }
+
+static void open_about(void) { open_about_link(0); }
 
 // opens a page in the 3DS Internet Browser (the app is suspended and resumes when it closes)
 static void open_in_browser(const char *url)
@@ -2112,34 +2137,56 @@ static void open_in_browser(const char *url)
 	aptLaunchSystemApplet(APPID_WEB, buf, sizeof buf, 0);
 }
 
+static const u32 PATREON_COL = 0xff4d42ff; // Patreon coral (ABGR)
+
 static void draw_top_about(void)
 {
 	background(400, 240);
 	float bob = sinf(g_time * 2) * 3;
-	logo(150, 30 + bob, 1.6f);
-	text(200, 70, 0.72f, C_TEXT, C2D_AlignCenter, APP_TITLE);
-	text(200, 92, 0.46f, C_DIM, C2D_AlignCenter, "Version " APP_VERSION "  -  " APP_FLAVOR);
-	rrect(30, 116, 340, 46, 12, C_CARD);
-	icon(I_LINK, 52, 139, 14, C_GREEN_L);
-	text(68, 121, 0.42f, C_DIM, 0, "Source code, updates & issues:");
-	text(68, 138, 0.52f, C_GREEN_L, 0, GITHUB_URL);
-	text(200, 174, 0.4f, C_DIM2, C2D_AlignCenter, "Content from themezer.net" APP_EXTRA_CREDIT " - all items belong to their creators.");
-	text(200, 188, 0.4f, C_DIM2, C2D_AlignCenter, "Installs for Anemone3DS. Unofficial and not affiliated with any site.");
+	logo(150, 22 + bob, 1.6f);
+	text(200, 60, 0.72f, C_TEXT, C2D_AlignCenter, APP_TITLE);
+	text(200, 82, 0.46f, C_DIM, C2D_AlignCenter, "Version " APP_VERSION "  -  " APP_FLAVOR);
+	rrect(30, 102, 340, 40, 12, about_link == 0 ? rgba(P_ACC_DARK, 255) : C_CARD);
+	icon(I_LINK, 50, 122, 13, C_GREEN_L);
+	text(66, 105, 0.4f, C_DIM, 0, "Source code, updates & issues:");
+	text(66, 121, 0.5f, C_GREEN_L, 0, GITHUB_URL);
+	rrect(30, 148, 340, 40, 12, about_link == 1 ? C2D_Color32(110, 30, 34, 255) : C_CARD);
+	icon(I_HEART, 50, 168, 13, PATREON_COL);
+	text(66, 151, 0.4f, C_DIM, 0, "Like the app? Support me on Patreon:");
+	text(66, 167, 0.5f, PATREON_COL, 0, PATREON_URL);
+	text(200, 194, 0.38f, C_DIM2, C2D_AlignCenter, "Content from themezer.net" APP_EXTRA_CREDIT ". Unofficial, all items belong to their creators.");
 	rect(0, 214, 400, 26, rgba(P_BG, 0xe0));
-	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter, G_A " open in 3DS browser   " G_B " back");
+	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter, G_L G_R " GitHub / Patreon   " G_A " open in 3DS browser   " G_B " back");
 }
 
 static void draw_bottom_about(void)
 {
 	background(320, 240);
 	button(B_AB_BACK, I_BACK, "Back", 0);
-	text(76, 5, 0.54f, C_TEXT, 0, "About");
-	if (about_qr_n > 0) draw_qr(about_qr, about_qr_n, 10, 36, 3);
-	text(222, 40, 0.46f, C_TEXT, C2D_AlignCenter, "Scan with your phone");
-	text(222, 58, 0.42f, C_DIM, C2D_AlignCenter, "or open it here:");
-	text(222, 80, 0.42f, C_GREEN_L, C2D_AlignCenter, "github.com/ronokopl/");
-	text(222, 96, 0.42f, C_GREEN_L, C2D_AlignCenter, "ThemezerBrowser-3DS");
-	button(B_AB_WEB, I_LINK, "Open in 3DS browser", 1);
+	// link chips
+	rrect(B_AB_GH.x, B_AB_GH.y, B_AB_GH.w, B_AB_GH.h, 12, about_link == 0 ? C_GREEN : C_CARD2);
+	icon(I_LINK, B_AB_GH.x + 16, B_AB_GH.y + 12, 10, C_TEXT);
+	text(B_AB_GH.x + 28, B_AB_GH.y + 5, 0.46f, C_TEXT, 0, "GitHub");
+	rrect(B_AB_PT.x, B_AB_PT.y, B_AB_PT.w, B_AB_PT.h, 12, about_link == 1 ? PATREON_COL : C_CARD2);
+	icon(I_HEART, B_AB_PT.x + 16, B_AB_PT.y + 12, 10, C_TEXT);
+	text(B_AB_PT.x + 28, B_AB_PT.y + 5, 0.46f, C_TEXT, 0, "Patreon");
+
+	int l = about_link;
+	if (about_qr_n[l] > 0) draw_qr(about_qr[l], about_qr_n[l], 10, 36, 3);
+	u32 col = l ? PATREON_COL : C_GREEN_L;
+	text(222, 40, 0.46f, C_TEXT, C2D_AlignCenter, l ? "Support me on Patreon" : "Source code & updates");
+	text(222, 58, 0.4f, C_DIM, C2D_AlignCenter, "Scan with your phone or:");
+	if (l) text(222, 86, 0.46f, col, C2D_AlignCenter, PATREON_URL);
+	else {
+		text(222, 80, 0.42f, col, C2D_AlignCenter, "github.com/ronokopl/");
+		text(222, 96, 0.42f, col, C2D_AlignCenter, "ThemezerBrowser-3DS");
+	}
+	if (l) {
+		rrect2(B_AB_WEB.x, B_AB_WEB.y, B_AB_WEB.w, B_AB_WEB.h, 12, C2D_Color32(255, 110, 100, 255), C2D_Color32(214, 50, 44, 255));
+		icon(I_HEART, B_AB_WEB.x + 22, B_AB_WEB.y + 22, 16, C_TEXT);
+		text_fit(B_AB_WEB.x + 38, B_AB_WEB.y + 13, 0.52f, C_TEXT, 0, B_AB_WEB.w - 44, "Open in 3DS browser");
+	} else
+		button(B_AB_WEB, I_LINK, "Open in 3DS browser", 1);
 	text(160, 186, 0.4f, C_DIM, C2D_AlignCenter, "Made with devkitPro, citro2d, libcurl, jansson,");
 	text(160, 200, 0.4f, C_DIM, C2D_AlignCenter, "libjpeg-turbo, libpng & Tremor.");
 	char m[64];
@@ -2536,6 +2583,7 @@ int main(int argc, char **argv)
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_update", F_OK) == 0) at_step = 200;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_shots", F_OK) == 0) at_step = 300;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_history", F_OK) == 0) at_step = 310;
+			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_ui", F_OK) == 0) at_step = 320;
 #ifdef PLAZA
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_plaza", F_OK) == 0) { switch_source(); at_step = 18; at_frames = 0; }
 #endif
@@ -2562,6 +2610,13 @@ int main(int argc, char **argv)
 			case 314:
 				if (at_frames > 60 * 3 && pv_tex.ok && !strcmp(pv_shown, pv_want)) { at_dump("history"); at_log("done%s", ""); quit = true; }
 				if (at_frames > 60 * 30) { at_dump("history"); at_log("done%s", ""); quit = true; }
+				break;
+			case 320: // menu + About screenshots
+				if (at_frames == 2) { mode = M_MENU; msel = 0; }
+				if (at_frames == 60 * 4) at_dump("menu");
+				if (at_frames == 60 * 4 + 5) open_about_link(1);
+				if (at_frames == 60 * 5) { at_dump("about_patreon"); about_link = 0; }
+				if (at_frames == 60 * 5 + 20) { at_dump("about_github"); at_log("done%s", ""); quit = true; }
 				break;
 			case 200: // updater: GitHub check, then install a .cia from the SD card
 				if (at_frames == 2) open_update();
@@ -2642,7 +2697,7 @@ int main(int argc, char **argv)
 			static bool told;
 			if (!told && g_up.state == UP_AVAILABLE && mode != M_UPDATE) {
 				char m[96];
-				snprintf(m, sizeof m, "Version %s is out! START > Check for updates", g_up.latest);
+				snprintf(m, sizeof m, "Version %s is out! START > Updates", g_up.latest);
 				toast(m, C_GREEN);
 				told = true;
 			}
@@ -2816,6 +2871,7 @@ int main(int argc, char **argv)
 			static bool m_touch, m_drag, m_bar;
 			static int m_y0, m_scroll0;
 			const int maxs = MI_COUNT - MN_VIS > 0 ? MI_COUNT - MN_VIS : 0;
+			if ((down & KEY_Y) || ((down & KEY_TOUCH) && hit(B_M_UPD, tp))) { sfx_play(S_SELECT); open_update(); break; }
 			if ((down & KEY_TOUCH) && tp.py >= MN_TOP) {
 				m_touch = true; m_drag = false; m_bar = tp.px >= 306;
 				m_y0 = tp.py; m_scroll0 = mscroll;
@@ -2854,7 +2910,15 @@ int main(int argc, char **argv)
 		case M_UPDATE: if (update_input(down, tp)) quit = true; break;
 		case M_ABOUT:
 			if ((down & KEY_B) || ((down & KEY_TOUCH) && hit(B_AB_BACK, tp))) { mode = M_MENU; sfx_play(S_BACK); }
-			else if ((down & KEY_A) || ((down & KEY_TOUCH) && hit(B_AB_WEB, tp))) { sfx_play(S_SELECT); open_in_browser("https://" GITHUB_URL); }
+			else if ((down & KEY_A) || ((down & KEY_TOUCH) && hit(B_AB_WEB, tp))) {
+				char u[128];
+				snprintf(u, sizeof u, "https://%s", ABOUT_URL[about_link]);
+				sfx_play(S_SELECT);
+				open_in_browser(u);
+			} else if ((down & (KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT)) || ((down & KEY_TOUCH) && (hit(B_AB_GH, tp) || hit(B_AB_PT, tp)))) {
+				int nl = (down & KEY_TOUCH) ? hit(B_AB_PT, tp) : !about_link;
+				if (nl != about_link) { about_link = nl; sfx_play(S_MOVE); }
+			}
 			break;
 		case M_LIST: {
 			int old = lsel;

@@ -197,7 +197,7 @@ static void rr_points(float x, float y, float w, float h, float r, float *px, fl
 	}
 }
 
-static void rrect2(float x, float y, float w, float h, float r, u32 c0, u32 c1)
+void rrect2(float x, float y, float w, float h, float r, u32 c0, u32 c1)
 {
 	if (r > h / 2) r = h / 2;
 	if (r > w / 2) r = w / 2;

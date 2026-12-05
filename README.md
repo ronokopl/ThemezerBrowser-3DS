@@ -11,6 +11,8 @@ Everything you download shows up straight away in **Anemone3DS**.
 
 [**Download the latest release**](../../releases/latest) · [How to install](#-installing) · [How to use](#-how-to-use) · [FAQ](#-faq)
 
+<a href="https://www.patreon.com/ronokopl"><img src="https://img.shields.io/badge/Support%20me%20on-Patreon-FF424D?style=for-the-badge&logo=patreon&logoColor=white" alt="Support me on Patreon"></a>
+
 </div>
 
 ---
@@ -67,7 +69,7 @@ Then find *Themezer Browser* in that store and install it. Updates show up there
 
 ### Updating
 
-The app updates itself: **Menu → Check for updates → Download & install**, then **Restart the app now**.
+The app updates itself: in the menu (**START**) tap the orange **Updates** button in the top right (or press **Y**), then **Download & install** and **Restart the app now**.
 It checks GitHub when it starts and tells you when a new version is out. No FTP or FBI needed.
 
 ## 🕹️ How to use
@@ -160,6 +162,12 @@ Open **Menu → Install badges to HOME Menu → Restore original badges**, then 
 
 **How do I change the look or the sounds?**
 In the menu (**START**): *App theme*, *UI sound style*, *UI sounds* and *Auto-play BGM*.
+
+## ❤️ Support
+
+If you enjoy the app, you can support its development on **[Patreon](https://www.patreon.com/ronokopl)**. It's also in the app under **Menu → Support me on Patreon** (with a QR code for your phone).
+
+<a href="https://www.patreon.com/ronokopl"><img src="https://img.shields.io/badge/Support%20me%20on-Patreon-FF424D?style=for-the-badge&logo=patreon&logoColor=white" alt="Support me on Patreon"></a>
 
 ## 🛠️ Building it yourself
 

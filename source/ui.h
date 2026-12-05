@@ -45,6 +45,7 @@ void rrect(float x, float y, float w, float h, float r, u32 c);
 void routline(float x, float y, float w, float h, float r, float t, u32 c);
 void rframe(float x, float y, float w, float h, float r, float t, u32 c, u32 inner);
 void circle(float x, float y, float r, u32 c);
+void rrect2(float x, float y, float w, float h, float r, u32 c0, u32 c1); // vertical gradient
 void ring(float x, float y, float r, float t, u32 c);
 void line(float x0, float y0, float x1, float y1, float t, u32 c);
 

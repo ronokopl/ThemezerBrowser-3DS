@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/banner.gif" width="400" alt="Themezer Browser banner: a teal 3DS opens and hearts, stars and notes pop out">
+<img src="docs/banner_3ds.gif" width="400" alt="Themezer Browser banner: a teal 3DS opens and hearts, stars and notes pop out">
 
 # Themezer Browser — 3DS Edition
 
@@ -121,7 +121,7 @@ Restart your 3DS to see the badges.
 
 ## 🧪 Experimental: Themezer + Plaza
 
-<img src="docs/banner_experimental.gif" width="320" align="right" alt="Experimental banner: a purple 3DS">
+<img src="docs/banner_3ds_experimental.gif" width="320" align="right" alt="Experimental banner: a purple 3DS">
 
 A separate app, **`ThemezerPlaza.cia`**, that adds **[Theme Plaza](https://themeplaza.art)** as a second source,
 so even more themes are in one place. It installs **next to** the normal app (purple banner, marked *Experimental*),

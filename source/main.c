@@ -2768,11 +2768,42 @@ int main(int argc, char **argv)
 			if (msel == MI_THEME && (rep & KEY_LEFT)) set_theme(g_ui_theme - 1);
 			if (down & KEY_A) menu_activate(msel, &quit);
 			if (down & KEY_B) { mode = menu_from == M_MENU || menu_from == M_ACCOUNT || menu_from == M_LIST ? M_BROWSE : menu_from; sfx_play(S_BACK); }
-			if ((down & KEY_TOUCH) && tp.py >= MN_TOP && tp.py < MN_TOP + MN_VIS * MN_H && tp.px < 310) {
-				int i = mscroll + (tp.py - MN_TOP) / MN_H;
-				if (i < MI_COUNT) { msel = i; menu_activate(msel, &quit); }
+			// touch: drag the list (or the scroll bar) to scroll, tap an item to open it
+			static bool m_touch, m_drag, m_bar;
+			static int m_y0, m_scroll0;
+			const int maxs = MI_COUNT - MN_VIS > 0 ? MI_COUNT - MN_VIS : 0;
+			if ((down & KEY_TOUCH) && tp.py >= MN_TOP) {
+				m_touch = true; m_drag = false; m_bar = tp.px >= 306;
+				m_y0 = tp.py; m_scroll0 = mscroll;
 			}
-			if ((down & KEY_TOUCH) && tp.px >= 310) { msel = tp.py < 130 ? 0 : MI_COUNT - 1; sfx_play(S_MOVE); }
+			if (m_touch && (held & KEY_TOUCH)) {
+				int ns = mscroll;
+				if (m_bar) {
+					float f = (tp.py - MN_TOP) / (float)(MN_VIS * MN_H);
+					ns = (int)(f * maxs + 0.5f);
+					m_drag = true;
+				} else {
+					int dy = tp.py - m_y0;
+					if (abs(dy) > 6) m_drag = true;
+					if (m_drag) ns = m_scroll0 - (int)lroundf(dy / (float)MN_H);
+				}
+				if (ns < 0) ns = 0;
+				if (ns > maxs) ns = maxs;
+				if (ns != mscroll) {
+					mscroll = ns;
+					// keep the highlight on screen so the list doesn't jump back
+					if (msel < mscroll) msel = mscroll;
+					if (msel >= mscroll + MN_VIS) msel = mscroll + MN_VIS - 1;
+					sfx_play(S_MOVE);
+				}
+			}
+			if (m_touch && !(held & KEY_TOUCH)) {
+				m_touch = false;
+				if (!m_drag && !m_bar && m_y0 < MN_TOP + MN_VIS * MN_H) {
+					int i = mscroll + (m_y0 - MN_TOP) / MN_H;
+					if (i < MI_COUNT) { msel = i; menu_activate(msel, &quit); }
+				}
+			}
 			break;
 		}
 		case M_BADGES: badges_input(down, tp); break;

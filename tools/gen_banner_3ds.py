@@ -51,7 +51,7 @@ def main():
         w, h = text_png(p, txt, col, fl['outline'])
         width = 15.0 * vox / 120 if i == 0 else 11.0 * vox / 120
         titles.append({'png': p, 'voxels': vox, 'width': width, 'depth': 3 if i == 0 else 2,
-                       'z': 11.4 if i == 0 else 8.6})
+                       'z': 8.4 if i == 0 else 5.6})
     cfg = {
         'top_png': os.path.join(ROOT, 'assets', 'banner_screen_top.png'),
         'bottom_png': os.path.join(ROOT, 'assets', 'banner_screen_bottom.png'),
@@ -59,7 +59,7 @@ def main():
         'camera_gltf': os.path.join(PYCGFX, 'banner-camera.gltf'),
         'title_pngs': titles,
         'body_colors': fl['body'],
-        'scale': 0.7,
+        'scale': 0.49,
         'stage_z': -0.2,
         'out_glb': glb,
         'preview_dir': os.path.join(work, 'preview'),

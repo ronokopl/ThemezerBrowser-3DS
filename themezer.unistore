@@ -6,14 +6,14 @@
 		"file": "themezer.unistore",
 		"url": "https://raw.githubusercontent.com/ronokopl/ThemezerBrowser-3DS/main/themezer.unistore",
 		"version": 4,
-		"revision": 3
+		"revision": 4
 	},
 	"storeContent": [
 		{
 			"info": {
 				"title": "Themezer Browser",
 				"author": "ronokopl",
-				"version": "v1.2.0",
+				"version": "v1.2.1",
 				"category": ["utility"],
 				"console": ["3DS"],
 				"description": "Browse themezer.net's 3DS themes, splashes and badge sets and download them for Anemone3DS, with a download queue, BGM and sound previews.",
@@ -35,7 +35,7 @@
 			"info": {
 				"title": "Themezer + Plaza (experimental)",
 				"author": "ronokopl",
-				"version": "v1.2.0",
+				"version": "v1.2.1",
 				"category": ["utility"],
 				"console": ["3DS"],
 				"description": "Experimental build: browse Themezer and Theme Plaza in one app. Installs next to the normal Themezer Browser.",

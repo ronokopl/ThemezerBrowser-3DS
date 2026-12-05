@@ -16,6 +16,7 @@ NAME=ThemezerBrowser
 TITLE="Themezer Browser"
 DESC="Browse & download 3DS themes, splashes and badges"
 RSF=cia/app.rsf
+BANNER3D=cia/banner.cgfx
 mkdir -p build
 : > build/flavor.h
 if [ "$FLAVOR" = "plaza" ]; then
@@ -23,6 +24,7 @@ if [ "$FLAVOR" = "plaza" ]; then
 	TITLE="Themezer + Plaza (Exp)"
 	DESC="Experimental: Themezer and Theme Plaza in one browser"
 	RSF=cia/app_plaza.rsf
+	BANNER3D=cia/banner_plaza.cgfx
 	printf '#define PLAZA 1
 #define APP_TITLE "Themezer + Plaza"
 #define APP_FLAVOR "experimental"
@@ -47,8 +49,8 @@ ARCH="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft"
 "$DKP/tools/bin/3dsxtool" build/$NAME.elf $NAME.3dsx --smdh=cia/icon.smdh --romfs=romfs
 [ "$1" = "3dsx" ] && { echo "Built $NAME.3dsx"; exit 0; }
 
-# 3D banner if tools/gen_banner3d.py has produced cia/banner.cgfx (needs Blender), else the flat banner.png
-if [ -f cia/banner.cgfx ]; then BANNER_PIC="-ci cia/banner.cgfx"; else BANNER_PIC="-i assets/banner.png"; fi
+# animated 3D banner from tools/gen_banner_3ds.py (needs Blender; --plaza for the experimental one), else the flat banner.png
+if [ -f "$BANNER3D" ]; then BANNER_PIC="-ci $BANNER3D"; else BANNER_PIC="-i assets/banner.png"; fi
 "$BANNERTOOL" makebanner $BANNER_PIC -a assets/banner.wav -o cia/banner.bnr
 "$MAKEROM" -f cia -o $NAME.cia -elf build/$NAME.elf -rsf $RSF \
 	-icon cia/icon.smdh -banner cia/banner.bnr -exefslogo -target t -major 1 -minor 1 -micro 0

@@ -3,7 +3,9 @@ shows the app on both screens, and puffs out hearts, stars, sparkles, music note
 
   blender --background --factory-startup --python tools/blender_banner_3ds.py -- <config.json>
 
-config: {"top_png", "bottom_png", "logo_png", "camera_gltf", "out_glb", "preview_dir", "preview_frames"}
+config: {"top_png", "bottom_png", "logo_png", "title_pngs", "body_colors", "scale", "camera_gltf", "out_glb",
+         "preview_dir", "preview_frames"}
+The title ("THEMEZER" / "3DS EDITION") is a static voxel mesh at the top that never moves.
 
 Everything is boxes/voxels coloured from one small palette texture (nearest filtering), the two screens are
 textured quads. Animated nodes only use X rotations (lid hinge, tilt), small Z wobbles and Y rolls, because
@@ -27,6 +29,9 @@ PAL = {
     'mint': (0.45, 0.92, 0.70), 'cyan': (0.35, 0.85, 1.0), 'blue': (0.25, 0.50, 0.98), 'violet': (0.55, 0.36, 0.96),
     'lav': (0.80, 0.70, 1.0), 'led': (0.30, 0.95, 0.55), 'grey': (0.55, 0.52, 0.58),
 }
+if cfg.get('body_colors'):
+    for k, v in zip(('body', 'body2', 'edge', 'hinge'), cfg['body_colors']):
+        PAL[k] = tuple(v)
 NAMES = list(PAL)
 PAL_N = 8             # 8x8 cells
 CELL = 4              # texels per cell -> 32x32 texture
@@ -302,7 +307,10 @@ def main():
     mbot = material('screen_bot_mat', bot_img)
 
     common = empty('COMMON')
-    bob = empty('device_bob', common, (0, 0, DEV_Z))
+    S = cfg.get('scale', 1.0)
+    stage = empty('stage', common, (0, 0, cfg.get('stage_z', 0.0)))    # everything that moves, scaled down together
+    stage.scale = (S, S, S)
+    bob = empty('device_bob', stage, (0, 0, DEV_Z))
     tilt = empty('device_tilt', bob, (0, 0, 0), (TILT, 0, 0))
     tilt.scale = (DEV_S, DEV_S, DEV_S)
     hinge = build_3ds(mat, mtop, mbot, tilt)
@@ -316,7 +324,7 @@ def main():
     src = world_point_on_base(0, 0, TB + 0.3)
     for i, (kind, f0, dx, up, toward, size, roll) in enumerate(PARTICLES):
         rows, cmap = SPRITES[kind]
-        holder = empty('fx%02d' % i, common, src)
+        holder = empty('fx%02d' % i, stage, src)
         boxes_object('fx%02d_mesh' % i, sprite_boxes(rows, 1.0, 0.8, cmap), mat, holder)
         bake(holder, particle_fn(src, (dx, up, toward), size, roll, f0))
 
@@ -325,7 +333,7 @@ def main():
     rgba = bb.load_rgba(cfg['logo_png'])
     logo_img, _ = bb.split_logo_text(rgba)
     lmask, lcol = bb.voxelize(logo_img, 30)
-    lp = empty('logo_pop', common, (0, 0, 0))
+    lp = empty('logo_pop', stage, (0, 0, 0))
     lobj, _ = bb.voxel_object('logo', [(lmask, lcol, 5.2, 4, 0.0)])
     lobj.parent = lp
     top_c = (0, -1.0, 4.5)
@@ -344,6 +352,19 @@ def main():
         loc = (14.0 * min(1, t / 16), top_c[1] - 4 * min(1, t / 16), top_c[2] + 3.5 * min(1, t / 16) + 0.5 * math.sin(t / 9))
         return {'location': loc, 'scale': (k, k, k), 'rotation_euler': (0, math.radians(8) * math.sin(t / 7), math.radians(14) * math.sin(t / 13))}
     bake(lp, logo_fn)
+
+    # fixed title at the top (not animated, outside the stage)
+    import blender_banner as bb2
+    parts = []
+    for t in cfg.get('title_pngs', []):
+        rgba = bb2.load_rgba(t['png'])
+        ys, xs = np.nonzero(rgba[..., 3] > 16)
+        rgba = rgba[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        m, c = bb2.voxelize(rgba, t['voxels'])
+        parts.append((m, c, t['width'], t['depth'], t['z']))
+    if parts:
+        title, _ = bb2.voxel_object('title', parts)
+        title.parent = common
 
     bpy.ops.export_scene.gltf(filepath=cfg['out_glb'], export_format='GLB', export_yup=True,
                               export_animations=True, export_cameras=False, export_lights=False,

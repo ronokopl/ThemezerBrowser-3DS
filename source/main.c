@@ -2494,12 +2494,30 @@ int main(int argc, char **argv)
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_pair", F_OK) == 0) at_step = 100;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_update", F_OK) == 0) at_step = 200;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_shots", F_OK) == 0) at_step = 300;
+			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_history", F_OK) == 0) at_step = 310;
 			switch (at_step) {
 			case 300: // README screenshot: most-downloaded splash screens
 				if (at_frames == 2) { mode = M_BROWSE; kind = K_SPLASH; filters_reset(&filt[kind]); filt[kind].nsfw = 1; filt[kind].sort = SORT_DOWNLOADS; new_search(); }
 				if (at_frames == 60 * 6 && nitems > 3) sel = 3;
 				if (at_frames > 60 * 8 && settled && pv_tex.ok && !strcmp(pv_shown, pv_want)) { at_dump("splashes"); at_log("done%s", ""); quit = true; }
 				if (at_frames > 60 * 90) { at_dump("splashes"); at_log("done%s", ""); quit = true; }
+				break;
+			case 310: // README screenshot: history filled with popular themes, a splash and a badge set
+			case 311: case 312: case 313: {
+				static const int kinds[3] = { K_SPLASH, K_BADGE, K_THEME };
+				if (at_frames == 2) { mode = M_BROWSE; kind = kinds[at_step - 310 < 3 ? at_step - 310 : 2]; filters_reset(&filt[kind]); filt[kind].nsfw = 1; filt[kind].sort = SORT_DOWNLOADS; new_search(); }
+				if (at_step < 313 && at_frames > 60 * 5 && !loading && nitems) {
+					int n = at_step == 312 ? 5 : 1;
+					for (int i = 0; i < n && i < nitems; i++) enqueue(&items[at_step == 310 ? 3 : i]);
+					at_step++; at_frames = 0;
+				}
+				if (at_step == 313 && at_frames > 60 * 3 && dl_pending() == 0) { open_list(&g_hist); lsel = 0; at_step = 314; at_frames = 0; }
+				if (at_frames > 60 * 120) { at_log("history timeout%s", ""); at_log("done%s", ""); quit = true; }
+				break;
+			}
+			case 314:
+				if (at_frames > 60 * 3 && pv_tex.ok && !strcmp(pv_shown, pv_want)) { at_dump("history"); at_log("done%s", ""); quit = true; }
+				if (at_frames > 60 * 30) { at_dump("history"); at_log("done%s", ""); quit = true; }
 				break;
 			case 200: // updater: GitHub check, then install a .cia from the SD card
 				if (at_frames == 2) open_update();

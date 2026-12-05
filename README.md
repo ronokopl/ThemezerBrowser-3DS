@@ -41,7 +41,7 @@ Everything you download shows up straight away in **Anemone3DS**.
 <tr>
 <td align="center"><img src="docs/screenshots/queue_mid.png" width="200"><br><sub>Download queue</sub></td>
 <td align="center"><img src="docs/screenshots/splashes_popular.png" width="200"><br><sub>Most-downloaded splash screens</sub></td>
-<td align="center"><img src="docs/screenshots/history.png" width="200"><br><sub>Your downloads</sub></td>
+<td align="center"><img src="docs/screenshots/history_popular.png" width="200"><br><sub>Your downloads</sub></td>
 <td align="center"><img src="docs/screenshots/menu_theme.png" width="200"><br><sub>Menu with the Sakura colours</sub></td>
 </tr>
 </table>

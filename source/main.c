@@ -25,8 +25,9 @@
 #include "store.h"
 #include "themesfx.h"
 #include "ui.h"
+#include "update.h"
 
-#define APP_VERSION "1.1.1"
+#include "version.h"
 #ifndef APP_TITLE
 #define APP_TITLE "Themezer Browser"
 #define APP_FLAVOR "stable"
@@ -533,7 +534,7 @@ static void worker(void *arg)
 }
 
 // ================================================================ app state
-enum { M_BROWSE, M_DETAIL, M_FULL, M_FILTER, M_QUEUE, M_MENU, M_LIST, M_ACCOUNT, M_SFX, M_BADGES, M_ABOUT };
+enum { M_BROWSE, M_DETAIL, M_FULL, M_FILTER, M_QUEUE, M_MENU, M_LIST, M_ACCOUNT, M_SFX, M_BADGES, M_ABOUT, M_UPDATE };
 static int mode = M_BROWSE, detail_from = M_BROWSE, menu_from = M_BROWSE;
 static bool logged_in;
 static bool autotest;
@@ -1816,8 +1817,9 @@ static void draw_bottom_queue(void)
 }
 
 // ================================================================ MENU
-enum { MI_FAVS, MI_HIST, MI_QUEUE, MI_ACCOUNT, MI_THEME, MI_SOUND, MI_SFX, MI_BGM, MI_BADGES, MI_ABOUT, MI_EXIT, MI_COUNT };
+enum { MI_FAVS, MI_HIST, MI_QUEUE, MI_ACCOUNT, MI_THEME, MI_SOUND, MI_SFX, MI_BGM, MI_BADGES, MI_UPDATE, MI_ABOUT, MI_EXIT, MI_COUNT };
 static int msel, mscroll;
+static void open_update(void);
 static float at_t0;
 #define MN_TOP 28
 #define MN_H 26
@@ -1854,7 +1856,7 @@ static void draw_bottom_menu(void)
 {
 	background(320, 240);
 	text(10, 5, 0.58f, C_TEXT, 0, "Menu & settings");
-	static const int ic[MI_COUNT] = { I_HEART, I_CHECK, I_DOWNLOAD, I_USER, I_STAR, I_SOUND, I_SOUND, I_MUSIC, I_BADGE, I_INFO, I_EXIT };
+	static const int ic[MI_COUNT] = { I_HEART, I_CHECK, I_DOWNLOAD, I_USER, I_STAR, I_SOUND, I_SOUND, I_MUSIC, I_BADGE, I_DOWNLOAD, I_INFO, I_EXIT };
 	if (msel < mscroll) mscroll = msel;
 	if (msel >= mscroll + MN_VIS) mscroll = msel - MN_VIS + 1;
 	for (int i = mscroll; i < MI_COUNT && i < mscroll + MN_VIS; i++) {
@@ -1873,6 +1875,9 @@ static void draw_bottom_menu(void)
 		case MI_SFX: snprintf(lab, sizeof lab, "UI sounds"); snprintf(val, sizeof val, "%s", g_set.sound_on ? "On" : "Off"); break;
 		case MI_BGM: snprintf(lab, sizeof lab, "Auto-play BGM in details"); snprintf(val, sizeof val, "%s", g_set.autoplay_bgm ? "On" : "Off"); break;
 		case MI_BADGES: snprintf(lab, sizeof lab, "Install badges to HOME Menu"); snprintf(val, sizeof val, "Experimental"); break;
+		case MI_UPDATE: snprintf(lab, sizeof lab, "Check for updates");
+			snprintf(val, sizeof val, "%s", g_up.state == UP_AVAILABLE ? "New version!" : g_up.state == UP_DONE ? "Installed" : g_up.state == UP_LATEST ? "Up to date" : "");
+			break;
 		case MI_ABOUT: snprintf(lab, sizeof lab, "About & GitHub"); snprintf(val, sizeof val, "v" APP_VERSION); break;
 		default: snprintf(lab, sizeof lab, "Exit"); break;
 		}
@@ -1918,6 +1923,7 @@ static void menu_activate(int i, bool *quit)
 		break;
 	case MI_BGM: g_set.autoplay_bgm = !g_set.autoplay_bgm; sfx_play(S_TOGGLE); settings_save(); break;
 	case MI_BADGES: open_badges(); break;
+	case MI_UPDATE: open_update(); break;
 	case MI_ABOUT: open_about(); break;
 	default: *quit = true; break;
 	}
@@ -2098,6 +2104,86 @@ static void draw_bottom_about(void)
 	char m[64];
 	snprintf(m, sizeof m, "Picture cache: %.1f MB", cache_used() / 1048576.0f);
 	text(160, 220, 0.38f, C_DIM2, C2D_AlignCenter, m);
+}
+
+// ================================================================ UPDATE
+static Rect B_U_BACK = { 2, 2, 64, 24 };
+static Rect B_U_MAIN = { 10, 150, 300, 40 }, B_U_ALT = { 10, 196, 300, 34 };
+
+static void open_update(void)
+{
+	mode = M_UPDATE;
+	sfx_play(S_OPEN);
+	if (!update_busy() && g_up.state != UP_AVAILABLE && g_up.state != UP_DONE) update_check();
+}
+
+static void draw_top_update(void)
+{
+	background(400, 240);
+	top_header("Update");
+	icon(I_DOWNLOAD, 22, 44, 16, C_GREEN_L);
+	text(36, 34, 0.75f, C_TEXT, 0, "App update");
+	char m[160];
+	snprintf(m, sizeof m, "This app: %s (%s)%s%s", APP_VERSION, g_up.is_cia ? "CIA" : "3dsx",
+	         g_up.latest[0] ? "   -   Newest on GitHub: " : "", g_up.latest);
+	text(14, 60, 0.46f, C_DIM, 0, m);
+	if (g_up.notes[0] && (g_up.state == UP_AVAILABLE || g_up.state == UP_DOWNLOADING || g_up.state == UP_INSTALLING || g_up.state == UP_DONE)) {
+		rrect(10, 80, 380, 128, 12, C_CARD);
+		text(20, 85, 0.44f, C_GREEN_L, 0, "What's new");
+		text_wrap(20, 102, 0.4f, C_TEXT, 360, 8, g_up.notes);
+	} else {
+		text_wrap(14, 86, 0.44f, C_DIM2, 372, 6,
+		          "Updates come from the app's GitHub releases. The new version is downloaded and installed "
+		          "right here, no FTP or FBI needed. Your settings, favorites and downloads stay as they are.");
+	}
+	draw_toast(214);
+}
+
+static void draw_bottom_update(void)
+{
+	background(320, 240);
+	bool busy = update_busy();
+	if (!(g_up.state == UP_INSTALLING)) button(B_U_BACK, I_BACK, "Back", 0);
+	text(76, 5, 0.54f, C_TEXT, 0, "Update");
+	int st = g_up.state;
+	u32 col = st == UP_ERROR ? C_RED : st == UP_DONE || st == UP_LATEST ? C_GREEN_L : C_TEXT;
+	if (busy && (st == UP_CHECKING || st == UP_DOWNLOADING || st == UP_INSTALLING)) spinner(160, 52, 12, C_GREEN);
+	else icon(st == UP_ERROR ? I_X : st == UP_AVAILABLE ? I_DOWNLOAD : I_CHECK, 160, 52, 22, col);
+	text_wrap(14, 74, 0.46f, col, 292, 3, g_up.msg[0] ? g_up.msg : "Checking...");
+	if (st == UP_DOWNLOADING || st == UP_INSTALLING) {
+		float f = g_up.total ? (float)g_up.now / g_up.total : 0;
+		progress_bar(14, 118, 292, 10, f, C_GREEN, g_up.total == 0);
+		char m[64];
+		snprintf(m, sizeof m, "%.1f / %.1f MB", g_up.now / 1048576.0f, g_up.total / 1048576.0f);
+		text(160, 132, 0.4f, C_DIM, C2D_AlignCenter, m);
+		if (st == UP_DOWNLOADING) button(B_U_ALT, I_X, "Cancel", 0);
+		else text(160, 200, 0.42f, C_AMBER, C2D_AlignCenter, "Don't turn off your 3DS");
+	} else if (st == UP_AVAILABLE) {
+		button(B_U_MAIN, I_DOWNLOAD, "Download & install", 1);
+	} else if (st == UP_DONE) {
+		button(B_U_MAIN, I_PLAY, g_up.is_cia ? "Restart the app now" : "Close the app now", 1);
+		text(160, 204, 0.4f, C_DIM, C2D_AlignCenter, g_up.is_cia ? "The new version starts when this one closes." : "Start it again from the Homebrew Launcher.");
+	} else if (!busy) {
+		button(B_U_ALT, I_CHECK, "Check again", 0);
+	}
+}
+
+// returns true when the app should close (restart into the new version)
+static bool update_input(u32 down, touchPosition tp)
+{
+	bool t = down & KEY_TOUCH;
+	int st = g_up.state;
+	if (st == UP_INSTALLING) return false;
+	if ((down & KEY_B) || (t && hit(B_U_BACK, tp))) {
+		if (st == UP_DOWNLOADING) update_cancel();
+		mode = M_MENU; sfx_play(S_BACK);
+		return false;
+	}
+	if (st == UP_DOWNLOADING && ((down & KEY_A) || (t && hit(B_U_ALT, tp)))) { update_cancel(); sfx_play(S_BACK); }
+	else if (st == UP_AVAILABLE && ((down & KEY_A) || (t && hit(B_U_MAIN, tp)))) { update_install(); sfx_play(S_SELECT); }
+	else if (st == UP_DONE && ((down & KEY_A) || (t && hit(B_U_MAIN, tp)))) { sfx_play(S_SELECT); update_relaunch_on_exit(); return true; }
+	else if (!update_busy() && (st == UP_ERROR || st == UP_LATEST) && ((down & KEY_A) || (t && hit(B_U_ALT, tp)))) { update_check(); sfx_play(S_SELECT); }
+	return false;
 }
 
 // ================================================================ LISTS (favorites / history)
@@ -2326,7 +2412,7 @@ static void at_dump(const char *name)
 }
 
 // ================================================================ main
-int main(void)
+int main(int argc, char **argv)
 {
 	gfxInitDefault();
 	romfsInit();
@@ -2359,6 +2445,7 @@ int main(void)
 	if (!th) th = threadCreate(worker, NULL, 128 * 1024, prio + 1, -2, false);
 	Thread th2 = threadCreate(worker2, NULL, 128 * 1024, prio + 1, -2, false);
 	dl_start();
+	update_init(argc > 0 ? argv[0] : NULL);
 
 	autotest = access(APP_DIR "/autotest", F_OK) == 0;
 	if (autotest) {
@@ -2375,6 +2462,7 @@ int main(void)
 		request_me(g_set.cookie);
 	}
 	if (net_ok) request_search();
+	if (net_ok && !autotest) update_check(); // quiet check; the menu shows "New version!"
 	else snprintf(ui_err, sizeof ui_err, "Network init failed - is Wi-Fi on?");
 	tab_x = B_TAB[kind].x;
 
@@ -2404,7 +2492,19 @@ int main(void)
 			for (int i = 0; i < nitems; i++) if (items[i].tstate != T_SHOWN && items[i].tstate != T_FAIL) thumbs_done = false;
 			bool settled = thumbs_done && !pv_loading;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_pair", F_OK) == 0) at_step = 100;
+			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_update", F_OK) == 0) at_step = 200;
 			switch (at_step) {
+			case 200: // updater: GitHub check, then install a .cia from the SD card
+				if (at_frames == 2) open_update();
+				if (at_frames > 30 && !update_busy() && at_t0 == 0) {
+					at_log("update check: %s", g_up.msg); at_dump("update"); at_t0 = 1;
+					update_install_file(APP_DIR "/test.cia");
+				}
+				if (at_t0 == 1 && at_frames > 60 && !update_busy() && g_up.state != UP_CHECKING) {
+					at_log("update install: %s", g_up.msg); at_dump("update_done"); at_log("done%s", ""); quit = true;
+				}
+				if (at_frames > 60 * 120) { at_log("update timeout: %s", g_up.msg); at_log("done%s", ""); quit = true; }
+				break;
 			case 100: // pairing test: keep the account screen open; a host script talks to port 8080
 				if (at_frames == 2) { open_account(); at_log("pair url %s", pair_url); at_log("pair server %s", pair_ok ? "up" : "FAILED"); }
 				if (at_frames == 120) { at_dump("account"); open_about(); }
@@ -2468,6 +2568,16 @@ int main(void)
 		}
 
 		// ---------------- input
+		if (mode == M_UPDATE && g_up.state == UP_INSTALLING) down &= ~(KEY_START | KEY_SELECT);
+		{
+			static bool told;
+			if (!told && g_up.state == UP_AVAILABLE && mode != M_UPDATE) {
+				char m[96];
+				snprintf(m, sizeof m, "Version %s is out! START > Check for updates", g_up.latest);
+				toast(m, C_GREEN);
+				told = true;
+			}
+		}
 		if (down & KEY_START) {
 			if (mode == M_MENU) quit = true;
 			else if (mode != M_ACCOUNT && !(mode == M_BADGES && badges_busy())) { menu_from = mode == M_FULL ? M_DETAIL : mode; mode = M_MENU; sfx_play(S_OPEN); }
@@ -2641,6 +2751,7 @@ int main(void)
 			break;
 		}
 		case M_BADGES: badges_input(down, tp); break;
+		case M_UPDATE: if (update_input(down, tp)) quit = true; break;
 		case M_ABOUT:
 			if ((down & KEY_B) || ((down & KEY_TOUCH) && hit(B_AB_BACK, tp))) { mode = M_MENU; sfx_play(S_BACK); }
 			else if ((down & KEY_A) || ((down & KEY_TOUCH) && hit(B_AB_WEB, tp))) { sfx_play(S_SELECT); open_in_browser("https://" GITHUB_URL); }
@@ -2726,6 +2837,7 @@ int main(void)
 		case M_SFX: draw_top_sfx(); break;
 		case M_BADGES: draw_top_badges(); break;
 		case M_ABOUT: draw_top_about(); break;
+		case M_UPDATE: draw_top_update(); break;
 		default: draw_top_browse(); break;
 		}
 		C2D_SceneBegin(bot);
@@ -2740,6 +2852,7 @@ int main(void)
 		case M_SFX: draw_bottom_sfx(); break;
 		case M_BADGES: draw_bottom_badges(); break;
 		case M_ABOUT: draw_bottom_about(); break;
+		case M_UPDATE: draw_bottom_update(); break;
 		default: draw_bottom_browse(); break;
 		}
 		C3D_FrameEnd(0);
@@ -2752,6 +2865,7 @@ int main(void)
 
 	quitting = true;
 	pair_stop();
+	update_exit();
 	LightLock_Lock(&L);
 	s_gen++; one_gen++; pv_gen++; fl_gen++; bg_gen++; sx_gen++; view_gen++; pf_gen++;
 	LightLock_Unlock(&L);

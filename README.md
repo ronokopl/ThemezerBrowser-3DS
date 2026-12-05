@@ -26,6 +26,7 @@ Everything you download shows up straight away in **Anemone3DS**.
 | ❤️ **Favorites & history** | Save themes for later, and see (or delete) everything you've downloaded. |
 | 🏅 **Badges on your HOME Menu** | *(Experimental)* Put downloaded badge sets directly on your HOME Menu, with an automatic backup. |
 | 🌈 **Make it yours** | 9 colour themes for the app itself and 3 styles of UI sounds. |
+| 🔄 **Updates itself** | Get new versions straight from GitHub inside the app. |
 | ⚡ **Fast** | The picture you're looking at loads first, and the next pages load in the background so you can keep browsing. |
 
 ## 📸 Screenshots
@@ -63,6 +64,11 @@ In Universal Updater go to **Settings → Select UniStore → Add new → Add wi
 https://raw.githubusercontent.com/ronokopl/ThemezerBrowser-3DS/main/themezer.unistore
 ```
 Then find *Themezer Browser* in that store and install it. Updates show up there automatically.
+
+### Updating
+
+The app updates itself: **Menu → Check for updates → Download & install**, then **Restart the app now**.
+It checks GitHub when it starts and tells you when a new version is out. No FTP or FBI needed.
 
 ## 🕹️ How to use
 

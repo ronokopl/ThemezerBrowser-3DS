@@ -1,0 +1,54 @@
+{
+	"storeInfo": {
+		"title": "Themezer Browser",
+		"author": "ronokopl",
+		"description": "Browse themezer.net (and, experimentally, Theme Plaza) and install themes, splashes and badges for Anemone3DS.",
+		"file": "themezer.unistore",
+		"url": "https://raw.githubusercontent.com/ronokopl/ThemezerBrowser-3DS/main/themezer.unistore",
+		"version": 4,
+		"revision": 1
+	},
+	"storeContent": [
+		{
+			"info": {
+				"title": "Themezer Browser",
+				"author": "ronokopl",
+				"version": "v1.1.0",
+				"category": ["utility"],
+				"console": ["3DS"],
+				"description": "Browse themezer.net's 3DS themes, splashes and badge sets and download them for Anemone3DS, with a download queue, BGM and sound previews.",
+				"license": "unknown",
+				"icon_index": -1,
+				"sheet_index": 0,
+				"last_updated": "2026-12-05 at 20:00 (UTC)"
+			},
+			"ThemezerBrowser.cia": [
+				{ "type": "downloadRelease", "repo": "ronokopl/ThemezerBrowser-3DS", "file": "ThemezerBrowser.cia", "output": "sdmc:/ThemezerBrowser.cia" },
+				{ "type": "installCia", "file": "sdmc:/ThemezerBrowser.cia" },
+				{ "type": "deleteFile", "file": "sdmc:/ThemezerBrowser.cia" }
+			],
+			"ThemezerBrowser.3dsx": [
+				{ "type": "downloadRelease", "repo": "ronokopl/ThemezerBrowser-3DS", "file": "ThemezerBrowser.3dsx", "output": "%3DSX%/ThemezerBrowser.3dsx" }
+			]
+		},
+		{
+			"info": {
+				"title": "Themezer + Plaza (experimental)",
+				"author": "ronokopl",
+				"version": "v1.1.0",
+				"category": ["utility"],
+				"console": ["3DS"],
+				"description": "Experimental build: browse Themezer and Theme Plaza in one app. Installs next to the normal Themezer Browser.",
+				"license": "unknown",
+				"icon_index": -1,
+				"sheet_index": 0,
+				"last_updated": "2026-12-05 at 20:00 (UTC)"
+			},
+			"ThemezerPlaza.cia": [
+				{ "type": "downloadRelease", "repo": "ronokopl/ThemezerBrowser-3DS", "file": "ThemezerPlaza.cia", "output": "sdmc:/ThemezerPlaza.cia" },
+				{ "type": "installCia", "file": "sdmc:/ThemezerPlaza.cia" },
+				{ "type": "deleteFile", "file": "sdmc:/ThemezerPlaza.cia" }
+			]
+		}
+	]
+}

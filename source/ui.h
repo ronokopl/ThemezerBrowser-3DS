@@ -37,6 +37,7 @@ float text_w(float s, const char *str);
 void text_fit(float x, float y, float s, u32 col, u32 flags, float maxw, const char *str);
 // Word-wrapped text clipped to max_lines; returns lines used.
 int text_wrap(float x, float y, float s, u32 col, float maxw, int max_lines, const char *str);
+int text_wrap_ex(float x, float y, float s, u32 col, float maxw, int max_lines, int skip, const char *str);
 
 void rect(float x, float y, float w, float h, u32 c);
 void rect_grad_v(float x, float y, float w, float h, u32 top, u32 bot);

@@ -9,7 +9,7 @@ enum { UP_IDLE, UP_CHECKING, UP_LATEST, UP_AVAILABLE, UP_DOWNLOADING, UP_INSTALL
 typedef struct {
 	volatile int state;
 	char latest[24];        // e.g. "1.1.2"
-	char notes[1200];       // release notes (markdown, trimmed)
+	char notes[2400];       // release notes (plain text, "\n" between lines)
 	char msg[160];          // status / error text
 	volatile u32 now, total;
 	bool is_cia;            // installed as a CIA (else running as .3dsx)

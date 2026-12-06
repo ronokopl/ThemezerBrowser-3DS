@@ -43,6 +43,70 @@ static long ver_num(const char *v)
 	return a * 1000000 + b * 1000 + c;
 }
 
+// GitHub release notes are markdown: keep the words, drop the markup.
+// "**bold**" -> "bold", "[text](url)" -> "text", images and badge links vanish, "- " bullets stay.
+static void md_plain(const char *in, char *out, size_t cap)
+{
+	size_t o = 0;
+	const char *p = in;
+	bool line_start = true;
+	while (*p && o + 4 < cap) {
+		if (*p == '\r') { p++; continue; }
+		if (line_start) {
+			while (*p == ' ') p++;
+			while (*p == '#') p++;                       // headings
+			while (*p == ' ') p++;
+			if ((*p == '-' || *p == '*' || *p == '+') && p[1] == ' ') { out[o++] = '-'; out[o++] = ' '; p += 2; }
+			line_start = false;
+		}
+		if (p[0] == '[' && p[1] == '!' && p[2] == '[') {     // [![alt](img)](link): a badge, skip it
+			const char *e = strstr(p, ")](");
+			e = e ? strchr(e + 3, ')') : NULL;
+			if (e) { p = e + 1; continue; }
+		}
+		if (p[0] == '!' && p[1] == '[') {                   // ![alt](img)
+			const char *e = strstr(p, "](");
+			e = e ? strchr(e + 2, ')') : NULL;
+			if (e) { p = e + 1; continue; }
+		}
+		if (p[0] == '[') {                                  // [text](url) -> text
+			const char *m = strstr(p, "](");
+			const char *nl = strchr(p, '\n');
+			const char *e = m ? strchr(m + 2, ')') : NULL;
+			if (m && e && (!nl || m < nl)) {
+				size_t n = (size_t)(m - p - 1);
+				if (o + n + 4 >= cap) break;
+				memcpy(out + o, p + 1, n);
+				o += n;
+				p = e + 1;
+				continue;
+			}
+		}
+		if (*p == '*' || *p == '_' || *p == '`') {          // emphasis / code marks
+			if (*p == '_' && o && out[o - 1] != ' ' && out[o - 1] != '\n' && p[1] && p[1] != ' ') { out[o++] = *p++; continue; }
+			p++;
+			continue;
+		}
+		if (*p == '\n') {
+			// collapse runs of blank lines into one
+			if (o >= 2 && out[o - 1] == '\n' && out[o - 2] == '\n') { p++; line_start = true; continue; }
+			if (o == 0) { p++; line_start = true; continue; }
+			out[o++] = '\n';
+			p++;
+			line_start = true;
+			continue;
+		}
+		// "→" isn't in every font: write ">" instead
+		if ((unsigned char)p[0] == 0xE2 && (unsigned char)p[1] == 0x86 && (unsigned char)p[2] == 0x92) { out[o++] = '>'; p += 3; continue; }
+		out[o++] = *p++;
+	}
+	while (o && (out[o - 1] == '\n' || out[o - 1] == ' ')) o--;
+	// don't cut a UTF-8 sequence in half
+	while (o > 0 && ((unsigned char)out[o - 1] & 0xC0) == 0x80) o--;
+	if (o > 0 && ((unsigned char)out[o - 1] & 0xC0) == 0xC0) o--;
+	out[o] = 0;
+}
+
 static void do_check(void)
 {
 	set_msg(UP_CHECKING, "Checking for updates...");
@@ -67,8 +131,7 @@ static void do_check(void)
 	const char *tag = json_string_value(json_object_get(root, "tag_name"));
 	const char *body = json_string_value(json_object_get(root, "body"));
 	snprintf(g_up.latest, sizeof g_up.latest, "%s", tag ? (tag[0] == 'v' ? tag + 1 : tag) : "?");
-	snprintf(g_up.notes, sizeof g_up.notes, "%s", body ? body : "");
-	for (char *p = g_up.notes; *p; p++) if (*p == '\r') *p = ' ';
+	md_plain(body ? body : "", g_up.notes, sizeof g_up.notes);
 
 	char want[48];
 	snprintf(want, sizeof want, ASSET_BASE "%s", g_up.is_cia ? ".cia" : ".3dsx");

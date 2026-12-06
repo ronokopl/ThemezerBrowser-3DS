@@ -6,7 +6,7 @@
 u32 C_BG, C_BG2, C_CARD, C_CARD2, C_LINE, C_TEXT, C_DIM, C_DIM2, C_GREEN, C_GREEN_D, C_GREEN_L,
 	C_PINK, C_PURPLE, C_RED, C_AMBER, C_SHADE, C_WHITE_A;
 float g_time;
-static C2D_TextBuf tb;
+static C2D_TextBuf tb, tbm;    // tbm: scratch buffer for measuring
 
 u32 rgba(u32 rgb, u8 a) { return C2D_Color32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, a); }
 
@@ -80,6 +80,7 @@ void ui_set_theme(int t)
 void ui_init(void)
 {
 	tb = C2D_TextBufNew(12288);
+	tbm = C2D_TextBufNew(2048);
 	C_PINK = rgba(0xec4899, 255);
 	C_PURPLE = rgba(0x8b5cf6, 255);
 	C_RED = rgba(0xef4444, 255);
@@ -89,7 +90,7 @@ void ui_init(void)
 	ui_set_theme(g_ui_theme);
 }
 
-void ui_exit(void) { C2D_TextBufDelete(tb); }
+void ui_exit(void) { C2D_TextBufDelete(tb); C2D_TextBufDelete(tbm); }
 void ui_begin_frame(void) { C2D_TextBufClear(tb); }
 
 // ---------------------------------------------------------------- text
@@ -103,9 +104,12 @@ void text(float x, float y, float s, u32 col, u32 flags, const char *str)
 
 float text_w(float s, const char *str)
 {
+	// measuring only: its own buffer, emptied every time, so word wrapping long text can't use up the
+	// frame's text buffer (that made later text, e.g. the bottom screen, vanish)
 	C2D_Text t;
 	float w, h;
-	C2D_TextParse(&t, tb, str);
+	C2D_TextBufClear(tbm);
+	C2D_TextParse(&t, tbm, str);
 	C2D_TextGetDimensions(&t, s, s, &w, &h);
 	return w;
 }
@@ -127,43 +131,57 @@ void text_fit(float x, float y, float s, u32 col, u32 flags, float maxw, const c
 	text(x, y, s, col, flags, buf);
 }
 
-int text_wrap(float x, float y, float s, u32 col, float maxw, int max_lines, const char *str)
+// Greedy word wrap; "\n" starts a new line. Skips the first `skip` lines (for scrolling), draws at most
+// max_lines (the last gets "..." when text is left over) and returns the total number of lines.
+int text_wrap_ex(float x, float y, float s, u32 col, float maxw, int max_lines, int skip, const char *str)
 {
-	// greedy word wrap so the line count can be limited (with "..." on the last line)
 	char line_buf[256];
 	const char *p = str;
 	int lines = 0;
 	float lh = 30 * s;
-	while (*p && lines < max_lines) {
+	while (*p) {
 		while (*p == ' ') p++;
+		if (!*p) break;
 		size_t best = 0, i = 0;
-		while (p[i]) {
+		bool hard = false;
+		while (p[i] && p[i] != '\n') {
 			size_t j = i;
-			while (p[j] && p[j] != ' ') j++;
+			while (p[j] && p[j] != ' ' && p[j] != '\n') j++;
 			if (j >= sizeof line_buf - 4) break;
 			memcpy(line_buf, p, j);
 			line_buf[j] = 0;
 			if (text_w(s, line_buf) > maxw && best) break;
 			best = j;
 			if (text_w(s, line_buf) > maxw) break; // one very long word: let text_fit cut it
-			i = p[j] ? j + 1 : j;
-			if (!p[j]) break;
+			if (!p[j] || p[j] == '\n') break;
+			i = j + 1;
 		}
-		if (!best) best = strlen(p) < sizeof line_buf - 4 ? strlen(p) : sizeof line_buf - 4;
+		if (p[best] == '\n') hard = true;
+		if (!best && !hard) best = strlen(p) < sizeof line_buf - 4 ? strlen(p) : sizeof line_buf - 4;
 		memcpy(line_buf, p, best);
 		line_buf[best] = 0;
-		bool last = lines == max_lines - 1 && p[best];
-		if (last) {
-			char t[264];
-			snprintf(t, sizeof t, "%s...", line_buf);
-			text_fit(x, y + lines * lh, s, col, 0, maxw, t);
-		} else {
-			text_fit(x, y + lines * lh, s, col, 0, maxw, line_buf);
+		int row = lines - skip;
+		if (row >= 0 && row < max_lines) {
+			bool more = p[best] && p[best + (hard ? 1 : 0)];
+			if (row == max_lines - 1 && more) {
+				char t[264];
+				snprintf(t, sizeof t, "%s...", line_buf);
+				text_fit(x, y + row * lh, s, col, 0, maxw, t);
+			} else {
+				text_fit(x, y + row * lh, s, col, 0, maxw, line_buf);
+			}
 		}
 		lines++;
 		p += best;
+		if (hard) p++;
 	}
 	return lines;
+}
+
+int text_wrap(float x, float y, float s, u32 col, float maxw, int max_lines, const char *str)
+{
+	int n = text_wrap_ex(x, y, s, col, maxw, max_lines, 0, str);   // counts every line, draws max_lines
+	return n < max_lines ? n : max_lines;
 }
 
 // ---------------------------------------------------------------- shapes

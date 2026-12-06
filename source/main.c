@@ -2645,6 +2645,9 @@ static void open_update(void)
 	if (!update_busy() && g_up.state != UP_AVAILABLE && g_up.state != UP_DONE) update_check();
 }
 
+#define UP_NOTE_LINES 8
+static int up_scroll, up_lines;
+
 static void draw_top_update(void)
 {
 	background(400, 240);
@@ -2656,9 +2659,16 @@ static void draw_top_update(void)
 	         g_up.latest[0] ? "   -   Newest on GitHub: " : "", g_up.latest);
 	text(14, 60, 0.46f, C_DIM, 0, m);
 	if (g_up.notes[0] && (g_up.state == UP_AVAILABLE || g_up.state == UP_DOWNLOADING || g_up.state == UP_INSTALLING || g_up.state == UP_DONE)) {
-		rrect(10, 80, 380, 128, 12, C_CARD);
+		rrect(10, 80, 380, 130, 12, C_CARD);
 		text(20, 85, 0.44f, C_GREEN_L, 0, "What's new");
-		text_wrap(20, 102, 0.4f, C_TEXT, 360, 8, g_up.notes);
+		int total_l = text_wrap_ex(20, 102, 0.4f, C_TEXT, 356, UP_NOTE_LINES, up_scroll, g_up.notes);
+		up_lines = total_l;
+		if (up_scroll > total_l - UP_NOTE_LINES) up_scroll = total_l > UP_NOTE_LINES ? total_l - UP_NOTE_LINES : 0;
+		if (total_l > UP_NOTE_LINES) {
+			float vis = 100, th = vis * UP_NOTE_LINES / total_l, ty = 104 + vis * up_scroll / total_l;
+			rrect(382, ty, 3, th, 1.5f, C_LINE);
+			text(380, 85, 0.38f, C_DIM, C2D_AlignRight, G_DPAD " scroll");
+		}
 	} else {
 		text_wrap(14, 86, 0.44f, C_DIM2, 372, 6,
 		          "Updates come from the app's GitHub releases. The new version is downloaded and installed "
@@ -2701,6 +2711,9 @@ static bool update_input(u32 down, touchPosition tp)
 {
 	bool t = down & KEY_TOUCH;
 	int st = g_up.state;
+	u32 rp = hidKeysDownRepeat();
+	if (rp & KEY_DOWN) { if (up_scroll < up_lines - UP_NOTE_LINES) up_scroll++; }
+	if ((rp & KEY_UP) && up_scroll > 0) up_scroll--;
 	if (st == UP_INSTALLING) return false;
 	if ((down & KEY_B) || (t && hit(B_U_BACK, tp))) {
 		if (st == UP_DOWNLOADING) update_cancel();
@@ -3025,6 +3038,7 @@ int main(int argc, char **argv)
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_history", F_OK) == 0) at_step = 310;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_ui", F_OK) == 0) at_step = 320;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_pick", F_OK) == 0) at_step = 330;
+			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_notes", F_OK) == 0) at_step = 340;
 #ifdef PLAZA
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_plaza", F_OK) == 0) { switch_source(); at_step = 18; at_frames = 0; }
 #endif
@@ -3075,6 +3089,12 @@ int main(int argc, char **argv)
 				if (at_frames == 60 * 22 + 5) { mode = M_MENU; msel = 0; }
 				if (at_frames == 60 * 23) { at_dump("pk_menu"); g_up.state = UP_AVAILABLE; }
 				if (at_frames == 60 * 23 + 20) { at_dump("pk_menu_avail"); at_log("done%s", ""); quit = true; }
+				break;
+			case 340: // release notes on the update screen (needs a build that reports an older version)
+				if (at_frames == 2) open_update();
+				if (at_frames == 60 * 8) { at_log("update: %s", g_up.msg); at_log("notes: %s", g_up.notes); at_dump("notes"); }
+				if (at_frames == 60 * 8 + 2) up_scroll = 99;
+				if (at_frames == 60 * 8 + 10) { at_dump("notes_end"); at_log("done%s", ""); quit = true; }
 				break;
 			case 200: // updater: GitHub check, then install a .cia from the SD card
 				if (at_frames == 2) open_update();

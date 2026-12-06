@@ -109,7 +109,7 @@ def main():
         print(r.stdout[-4000:], r.stderr[-3000:])
         raise SystemExit('Blender failed')
     set_alpha_mask(glb, 'title_mat')
-    r = subprocess.run([sys.executable, os.path.join(PYCGFX, 'main.py'), glb, out], capture_output=True, text=True, cwd=PYCGFX)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'cgfx_convert.py'), PYCGFX, glb, out], capture_output=True, text=True, cwd=PYCGFX)
     if r.returncode or not os.path.exists(out):
         print(r.stdout, r.stderr)
         raise SystemExit('pycgfx failed')

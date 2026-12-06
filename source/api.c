@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 const char *KIND_NAME[K_COUNT] = { "Themes", "Splashes", "Badge Sets" };
@@ -25,8 +26,6 @@ const char *BOT_FRAME[6] = { "Any type", "No scroll", "Regular scroll", "Slow sc
 static const char *BOT_FRAME_E[6] = { 0, "NoScroll", "RegularScroll", "SlowScroll", "FlipbookLoop", "FlipbookPingPong" };
 const char *COLOR_LABEL[NCOLORS] = { "Any", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink", "Black", "White" };
 const u32 COLOR_RGB[NCOLORS] = { 0, 0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x00ACC1, 0x1E88E5, 0x8E24AA, 0xEC407A, 0x111111, 0xF5F5F5 };
-const char *POPULAR_TAGS[NPOPTAGS] = { "Anime", "Pokemon", "Nintendo", "Game", "Girl", "Manga", "Blue", "Fire Emblem",
-	"Zelda", "Red", "Mario", "Moon", "Cute", "Kirby", "Sonic", "Minecraft" };
 
 void filters_reset(Filters *f)
 {
@@ -87,6 +86,43 @@ static char *wrap_query(Str *q)
 	return out;
 }
 
+// Filter arguments shared by the list and the tag suggestions (no leading comma for the first one).
+static void add_filter_args(Str *q, int kind, const Filters *f, bool logged_in, bool tags)
+{
+	char tmp[160];
+	if (f->query[0]) { sadd(q, ", query: "); sadd_lit(q, f->query); }
+	if (tags && f->ntags) {
+		sadd(q, ", activeTags: [");
+		for (int i = 0; i < f->ntags; i++) { if (i) sadd(q, ", "); sadd_lit(q, f->tag_key[i]); }
+		sadd(q, "]");
+	}
+	if (!logged_in || f->nsfw == 0) sadd(q, ", isNSFW: false");
+	else if (f->nsfw == 2) sadd(q, ", isNSFW: true");
+	if (f->ai == 1) sadd(q, ", isAIGenerated: false");
+	else if (f->ai == 2) sadd(q, ", isAIGenerated: true");
+	if (f->created > 0 && f->created < 5) {
+		time_t t = time(NULL) - (time_t)CREATED_DAYS[f->created] * 86400;
+		struct tm *g = gmtime(&t);
+		strftime(tmp, sizeof tmp, ", createdAtFrom: \"%Y-%m-%dT%H:%M:%S.000Z\"", g);
+		sadd(q, tmp);
+	}
+	if (f->color > 0 && f->color < NCOLORS) {
+		snprintf(tmp, sizeof tmp, ", colorHex: \"#%06lX\"", (unsigned long)COLOR_RGB[f->color]);
+		sadd(q, tmp);
+	}
+	if (kind == K_THEME) {
+		for (int i = 0; i < F_COUNT; i++) {
+			if (f->feat[i] == TRI_ANY) continue;
+			snprintf(tmp, sizeof tmp, ", %s: %s", FEATURE_ARG[i], f->feat[i] == TRI_YES ? "true" : "false");
+			sadd(q, tmp);
+		}
+		if (f->top_draw > 0) { snprintf(tmp, sizeof tmp, ", topDrawType: %s", TOP_DRAW_E[f->top_draw]); sadd(q, tmp); }
+		if (f->top_frame > 0) { snprintf(tmp, sizeof tmp, ", topFrameType: %s", TOP_FRAME_E[f->top_frame]); sadd(q, tmp); }
+		if (f->bot_draw > 0) { snprintf(tmp, sizeof tmp, ", bottomDrawType: %s", BOT_DRAW_E[f->bot_draw]); sadd(q, tmp); }
+		if (f->bot_frame > 0) { snprintf(tmp, sizeof tmp, ", bottomFrameType: %s", BOT_FRAME_E[f->bot_frame]); sadd(q, tmp); }
+	}
+}
+
 char *api_build_search(int kind, const Filters *f, int page, bool logged_in)
 {
 	Str q = { 0 };
@@ -101,36 +137,35 @@ char *api_build_search(int kind, const Filters *f, int page, bool logged_in)
 	snprintf(tmp, sizeof tmp, "sort: %s, order: %s, paginationArgs: { limit: %d, page: %d }",
 	         SORT_ENUM[sort], f->asc ? "Asc" : "Desc", PER_PAGE, page);
 	sadd(&q, tmp);
-	if (f->query[0]) { sadd(&q, ", query: "); sadd_lit(&q, f->query); }
-	if (f->tag[0]) { sadd(&q, ", activeTags: ["); sadd_lit(&q, f->tag); sadd(&q, "]"); }
-	if (!logged_in || f->nsfw == 0) sadd(&q, ", isNSFW: false");
-	else if (f->nsfw == 2) sadd(&q, ", isNSFW: true");
-	if (f->ai == 1) sadd(&q, ", isAIGenerated: false");
-	else if (f->ai == 2) sadd(&q, ", isAIGenerated: true");
-	if (f->created > 0 && f->created < 5) {
-		time_t t = time(NULL) - (time_t)CREATED_DAYS[f->created] * 86400;
-		struct tm *g = gmtime(&t);
-		strftime(tmp, sizeof tmp, ", createdAtFrom: \"%Y-%m-%dT%H:%M:%S.000Z\"", g);
-		sadd(&q, tmp);
-	}
-	if (f->color > 0 && f->color < NCOLORS) {
-		snprintf(tmp, sizeof tmp, ", colorHex: \"#%06lX\"", (unsigned long)COLOR_RGB[f->color]);
-		sadd(&q, tmp);
-	}
-	if (kind == K_THEME) {
-		for (int i = 0; i < F_COUNT; i++) {
-			if (f->feat[i] == TRI_ANY) continue;
-			snprintf(tmp, sizeof tmp, ", %s: %s", FEATURE_ARG[i], f->feat[i] == TRI_YES ? "true" : "false");
-			sadd(&q, tmp);
-		}
-		if (f->top_draw > 0) { snprintf(tmp, sizeof tmp, ", topDrawType: %s", TOP_DRAW_E[f->top_draw]); sadd(&q, tmp); }
-		if (f->top_frame > 0) { snprintf(tmp, sizeof tmp, ", topFrameType: %s", TOP_FRAME_E[f->top_frame]); sadd(&q, tmp); }
-		if (f->bot_draw > 0) { snprintf(tmp, sizeof tmp, ", bottomDrawType: %s", BOT_DRAW_E[f->bot_draw]); sadd(&q, tmp); }
-		if (f->bot_frame > 0) { snprintf(tmp, sizeof tmp, ", bottomFrameType: %s", BOT_FRAME_E[f->bot_frame]); sadd(&q, tmp); }
-	}
+	add_filter_args(&q, kind, f, logged_in, true);
 	sadd(&q, ") { pageInfo { itemCount pageCount } nodes { ");
 	add_fields(&q, kind);
 	sadd(&q, " } } } } }");
+	return wrap_query(&q);
+}
+
+static const char *SUGF[K_COUNT] = { "suggestedThemeTags", "suggestedSplashTags", "suggestedBadgeSetTags" };
+
+char *api_build_tags(int kind, const Filters *f, bool logged_in, const char *search)
+{
+	Str q = { 0 };
+	sadd(&q, "{ ");
+	if (search && search[0]) { sadd(&q, "tags(limit: 100, query: "); sadd_lit(&q, search); sadd(&q, ") { key name } "); }
+	sadd(&q, "threeDs { ");
+	sadd(&q, NS[kind]);
+	sadd(&q, " { ");
+	sadd(&q, SUGF[kind]);
+	sadd(&q, "(limit: 50");
+	if (search && search[0]) {
+		// tags of the items that match the words, so the most used matching tags come first
+		Filters g = *f;
+		snprintf(g.query, sizeof g.query, "%s", search);
+		g.ntags = 0;
+		add_filter_args(&q, kind, &g, logged_in, false);
+	} else {
+		add_filter_args(&q, kind, f, logged_in, true);
+	}
+	sadd(&q, ") { key name usageCount } } } }");
 	return wrap_query(&q);
 }
 
@@ -327,4 +362,49 @@ void api_free_items(Item *it, int n)
 	if (!it) return;
 	for (int i = 0; i < n; i++) img_free(&it[i].tpx);
 	free(it);
+}
+
+static bool has_ci(const char *hay, const char *needle)
+{
+	size_t n = strlen(needle);
+	for (; *hay; hay++)
+		if (!strncasecmp(hay, needle, n)) return true;
+	return n == 0;
+}
+
+int api_parse_tags(int kind, const char *json, size_t len, const char *search, TagOpt *out, int max, char *err, size_t errlen)
+{
+	json_error_t je;
+	json_t *root = json_loadb(json, len, 0, &je);
+	if (!root) { snprintf(err, errlen, "Bad answer from Themezer"); return -1; }
+	json_t *data = json_object_get(root, "data");
+	if (!json_is_object(data)) {
+		json_t *e = json_array_get(json_object_get(root, "errors"), 0);
+		snprintf(err, errlen, "%s", e ? jstr(e, "message") : "Themezer sent no data");
+		json_decref(root);
+		return -1;
+	}
+	int n = 0;
+	bool srch = search && search[0];
+	for (int pass = 0; pass < 2 && n < max; pass++) {
+		json_t *arr = pass == 0 ? json_object_get(json_object_get(json_object_get(data, "threeDs"), NS[kind]), SUGF[kind])
+		                        : json_object_get(data, "tags");
+		size_t i;
+		json_t *t;
+		json_array_foreach(arr, i, t) {
+			if (n >= max) break;
+			const char *k = jstr(t, "key"), *nm = jstr(t, "name");
+			if (!k[0]) continue;
+			if (srch && !has_ci(nm, search) && !has_ci(k, search)) continue;
+			bool dup = false;
+			for (int j = 0; j < n && !dup; j++) dup = !strcmp(out[j].key, k);
+			if (dup) continue;
+			snprintf(out[n].key, sizeof out[n].key, "%s", k);
+			clean_text(out[n].name, sizeof out[n].name, nm[0] ? nm : k);
+			out[n].count = jint(t, "usageCount");
+			n++;
+		}
+	}
+	json_decref(root);
+	return n;
 }

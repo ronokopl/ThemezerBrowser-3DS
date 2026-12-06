@@ -47,8 +47,9 @@ extern const char *TOP_DRAW[5], *TOP_FRAME[4], *BOT_DRAW[4], *BOT_FRAME[6]; // [
 #define NCOLORS 11
 extern const char *COLOR_LABEL[NCOLORS];
 extern const u32 COLOR_RGB[NCOLORS];
-#define NPOPTAGS 16
-extern const char *POPULAR_TAGS[NPOPTAGS];
+#define MAX_TAGS 8
+#define TAG_LEN 48
+typedef struct { char key[TAG_LEN]; char name[TAG_LEN]; int count; } TagOpt;
 
 typedef struct {
 	int sort, asc;
@@ -58,7 +59,8 @@ typedef struct {
 	int feat[F_COUNT];    // TRI_*
 	int top_draw, top_frame, bot_draw, bot_frame;
 	int color;            // COLOR_LABEL index
-	char tag[64];
+	int ntags;            // active tags (all must match)
+	char tag_key[MAX_TAGS][TAG_LEN], tag_name[MAX_TAGS][TAG_LEN];
 	char query[128];
 } Filters;
 
@@ -70,6 +72,10 @@ void filters_reset(Filters *f);
 char *api_build_search(int kind, const Filters *f, int page, bool logged_in);
 char *api_build_single(int kind, const char *hex);
 char *api_build_me(void);
+// Tags that go with the current filters, most used first (the site's tag list). With search set: tags whose
+// name contains it (used ones first, then every other tag on Themezer).
+char *api_build_tags(int kind, const Filters *f, bool logged_in, const char *search);
+int api_parse_tags(int kind, const char *json, size_t len, const char *search, TagOpt *out, int max, char *err, size_t errlen);
 
 // Parsers. Return item count (>= 0) or -1 with err filled.
 int api_parse_search(int kind, const char *json, size_t len, Item **out, int *total, int *pages, char *err, size_t errlen);

@@ -15,6 +15,7 @@ BLENDER = os.environ.get('BLENDER', r'E:/SteamLibrary/steamapps/common/Blender/b
 PYCGFX = os.environ.get('PYCGFX', r'E:/AI/claude/3dsDoom/tools/pycgfx')
 WORK = os.path.join(ROOT, 'build', 'banner3ds')
 FONT = 'C:/Windows/Fonts/seguibl.ttf'
+TITLE_Z = (7.8, 5.0)   # line centres (lower = closer to the 3DS)
 
 FLAVORS = {
     'normal': dict(out='banner.cgfx', lines=[('THEMEZER', (255, 255, 255), 110), ('3DS EDITION', (94, 234, 212), 120)],
@@ -36,6 +37,24 @@ def text_png(path, text, fill, outline, cell=10):
     return im.size
 
 
+def set_alpha_mask(glb, mat_name):
+    """the flat title uses alpha testing (cut-out letters, no blending/sorting)"""
+    import struct
+    d = open(glb, 'rb').read()
+    n = struct.unpack('<I', d[12:16])[0]
+    js = json.loads(d[20:20 + n])
+    for m in js.get('materials', []):
+        if m.get('name') == mat_name:
+            m['alphaMode'] = 'MASK'
+            m['alphaCutoff'] = 0.5
+            m['doubleSided'] = False
+    j = json.dumps(js, separators=(',', ':')).encode()
+    j += b' ' * (-len(j) % 4)
+    rest = d[20 + n:]
+    body = struct.pack('<II', len(j), 0x4E4F534A) + j + rest
+    open(glb, 'wb').write(d[:8] + struct.pack('<I', 12 + len(body)) + body)
+
+
 def main():
     args = sys.argv[1:]
     flavor = 'plaza' if '--plaza' in args else 'normal'
@@ -45,19 +64,34 @@ def main():
     work = os.path.join(WORK, flavor)
     os.makedirs(os.path.join(work, 'preview'), exist_ok=True)
     glb = os.path.join(work, 'banner3ds.glb')
+    # flat (2D) title: both lines packed into one small texture, shown on camera-facing quads
+    from PIL import Image
+    AW, AH = 256, 128
+    atlas = Image.new('RGBA', (AW, AH), (0, 0, 0, 0))
     titles = []
     for i, (txt, col, vox) in enumerate(fl['lines']):
         p = os.path.join(work, 'title%d.png' % i)
-        w, h = text_png(p, txt, col, fl['outline'])
+        text_png(p, txt, col, fl['outline'])
+        im = Image.open(p)
+        im = im.crop(im.getbbox())
+        k = min((AW - 4) / im.width, (AH // 2 - 4) / im.height)
+        w, h = max(1, int(im.width * k)), max(1, int(im.height * k))
+        im = im.resize((w, h), Image.LANCZOS)
+        x, y = (AW - w) // 2, i * (AH // 2) + (AH // 2 - h) // 2
+        atlas.alpha_composite(im, (x, y))
         width = 15.0 * vox / 120 if i == 0 else 11.0 * vox / 120
-        titles.append({'png': p, 'voxels': vox, 'width': width, 'depth': 3 if i == 0 else 2,
-                       'z': 8.4 if i == 0 else 5.6})
+        # uv rect (0,0 = bottom-left)
+        titles.append({'width': width, 'height': width * h / w, 'z': TITLE_Z[i],
+                       'uv': [x / AW, 1 - (y + h) / AH, (x + w) / AW, 1 - y / AH]})
+    atlas_path = os.path.join(work, 'title_atlas.png')
+    atlas.save(atlas_path)
     cfg = {
         'top_png': os.path.join(ROOT, 'assets', 'banner_screen_top.png'),
         'bottom_png': os.path.join(ROOT, 'assets', 'banner_screen_bottom.png'),
         'logo_png': os.path.join(ROOT, 'assets', 'banner_logo_3d.png'),
         'camera_gltf': os.path.join(PYCGFX, 'banner-camera.gltf'),
-        'title_pngs': titles,
+        'title_atlas': atlas_path,
+        'titles': titles,
         'body_colors': fl['body'],
         'scale': 0.49,
         'stage_z': -0.2,
@@ -74,6 +108,7 @@ def main():
     if r.returncode or not ok:
         print(r.stdout[-4000:], r.stderr[-3000:])
         raise SystemExit('Blender failed')
+    set_alpha_mask(glb, 'title_mat')
     r = subprocess.run([sys.executable, os.path.join(PYCGFX, 'main.py'), glb, out], capture_output=True, text=True, cwd=PYCGFX)
     if r.returncode or not os.path.exists(out):
         print(r.stdout, r.stderr)

@@ -21,7 +21,7 @@ Everything you download shows up straight away in **Anemone3DS**.
 
 | | |
 |---|---|
-| 🎨 **Browse everything** | Themes, splash screens and badge sets, with the same filters as the website: sort, tags, colours, BGM, custom sounds, layout types and more. |
+| 🎨 **Browse everything** | Themes, splash screens and badge sets, with the same filters as the website: sort, tags, colours, BGM, custom sounds, layout types and more. Tap a filter to see all its choices at once, pick several tags together and search every tag on Themezer (adult tags too when your account shows adult content). |
 | ⬇️ **Download queue** | Pick as many items as you like. They download one after another with a progress bar, so each one gets full speed. |
 | 🎵 **Hear before you install** | Play a theme's **background music** and try its **sound effects** (cursor, opening apps, folders…) before downloading. |
 | 🖼️ **Full-screen preview** | See any theme exactly as it looks on both screens. |

@@ -5,7 +5,7 @@ shows the app on both screens, and puffs out hearts, stars, sparkles, music note
 
 config: {"top_png", "bottom_png", "logo_png", "title_pngs", "body_colors", "scale", "camera_gltf", "out_glb",
          "preview_dir", "preview_frames"}
-The title ("THEMEZER" / "3DS EDITION") is a static voxel mesh at the top that never moves.
+The title ("THEMEZER" / "3DS EDITION") is a flat picture at the top that never moves.
 
 Everything is boxes/voxels coloured from one small palette texture (nearest filtering), the two screens are
 textured quads. Animated nodes only use X rotations (lid hinge, tilt), small Z wobbles and Y rolls, because
@@ -353,23 +353,21 @@ def main():
         return {'location': loc, 'scale': (k, k, k), 'rotation_euler': (0, math.radians(8) * math.sin(t / 7), math.radians(14) * math.sin(t / 13))}
     bake(lp, logo_fn)
 
-    # fixed title at the top (not animated, outside the stage)
-    import blender_banner as bb2
-    parts = []
-    for t in cfg.get('title_pngs', []):
-        rgba = bb2.load_rgba(t['png'])
-        ys, xs = np.nonzero(rgba[..., 3] > 16)
-        rgba = rgba[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-        m, c = bb2.voxelize(rgba, t['voxels'])
-        parts.append((m, c, t['width'], t['depth'], t['z']))
-    if parts:
-        title, _ = bb2.voxel_object('title', parts)
-        # The title gets its own animation track that holds it still. Without a track the 3DS HOME Menu
-        # moved it along with the animated parts; an explicit "stand here" track pins it in place.
-        hold = empty('title_hold', common, (0, 0, 0))
-        title.parent = hold
-        bake(hold, lambda f: {'location': (0, 0, 0.0001 * (f // KEY_STEP % 2)), 'rotation_euler': (0, 0, 0),
-                              'scale': (1, 1, 1)})
+    # fixed flat (2D) title at the top: textured quads facing the camera, outside the animated stage
+    if cfg.get('titles'):
+        timg = bpy.data.images.load(cfg['title_atlas']); timg.pack()
+        tmat = material('title_mat', timg)
+        nt = tmat.node_tree
+        tex = next(n for n in nt.nodes if n.type == 'TEX_IMAGE')
+        bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+        nt.links.new(tex.outputs['Alpha'], bsdf.inputs['Alpha'])
+        for i, t in enumerate(cfg['titles']):
+            hw, hh, z = t['width'] / 2, t['height'] / 2, t['z']
+            u0, v0, u1, v1 = t['uv']
+            q = quad_object('title%d' % i, ((-hw, 0, z - hh), (hw, 0, z - hh), (hw, 0, z + hh), (-hw, 0, z + hh)), tmat, common)
+            uvl = q.data.uv_layers[0].data
+            for k, uv in enumerate(((u0, v0), (u1, v0), (u1, v1), (u0, v1))):
+                uvl[k].uv = uv
 
     bpy.ops.export_scene.gltf(filepath=cfg['out_glb'], export_format='GLB', export_yup=True,
                               export_animations=True, export_cameras=False, export_lights=False,

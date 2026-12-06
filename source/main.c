@@ -74,6 +74,12 @@ static int one_kind;
 static char one_hex[12], one_err[96];
 static Item one_item;
 
+static volatile int tg_gen;          // tag suggestions for the filter picker
+static bool tg_pending, tg_ready;
+static char *tg_body, tg_search[TAG_LEN], tg_err[96];
+static int tg_kind, tg_n;
+static TagOpt tg_opts[64];
+
 static bool me_pending, me_ready;    // session check
 static char me_cookie[2048], me_user[48], me_mode[16], me_err[96];
 static int me_res;
@@ -431,6 +437,30 @@ static void worker(void *arg)
 			LightLock_Unlock(&L);
 			continue;
 		}
+		if (tg_pending) {
+			int g = tg_gen, k = tg_kind;
+			char *body = tg_body, sr[TAG_LEN];
+			tg_body = NULL;
+			snprintf(sr, sizeof sr, "%s", tg_search);
+			tg_pending = false;
+			LightLock_Unlock(&L);
+			static TagOpt o[64];
+			int n = -1;
+			err[0] = 0;
+			int code = fetch(conn, API_URL, body, &b, &tg_gen, g, err, sizeof err, NULL, NULL, 600);
+			free(body);
+			if (code == 200) n = api_parse_tags(k, (char *)b.data, b.len, sr, o, 64, err, sizeof err);
+			else if (code > 0) snprintf(err, sizeof err, "Themezer answered HTTP %d", code);
+			LightLock_Lock(&L);
+			if (g == tg_gen) {
+				tg_n = n < 0 ? 0 : n;
+				memcpy(tg_opts, o, sizeof(TagOpt) * tg_n);
+				snprintf(tg_err, sizeof tg_err, "%s", n < 0 ? (err[0] ? err : "Couldn't load tags") : "");
+				tg_ready = true;
+			}
+			LightLock_Unlock(&L);
+			continue;
+		}
 		if (me_pending) {
 			char ck[2048];
 			strcpy(ck, me_cookie);
@@ -554,7 +584,7 @@ static void worker(void *arg)
 }
 
 // ================================================================ app state
-enum { M_BROWSE, M_DETAIL, M_FULL, M_FILTER, M_QUEUE, M_MENU, M_LIST, M_ACCOUNT, M_SFX, M_BADGES, M_ABOUT, M_UPDATE };
+enum { M_BROWSE, M_DETAIL, M_FULL, M_FILTER, M_QUEUE, M_MENU, M_LIST, M_ACCOUNT, M_SFX, M_BADGES, M_ABOUT, M_UPDATE, M_PICK };
 static int mode = M_BROWSE, detail_from = M_BROWSE, menu_from = M_BROWSE;
 static bool logged_in;
 static bool autotest;
@@ -616,6 +646,7 @@ void open_list(List *l);
 void open_account(void);
 static char g_pair_cookie[2048];   // session received by pairing, waiting for verification
 static bool want_kb_search;        // keyboard requests are run after the frame is finished
+static bool filters_active(const Filters *f);
 
 // ---------------------------------------------------------------- requests
 static void set_worker_cookie(void)
@@ -642,6 +673,23 @@ static void request_search(void)
 	kick();
 	loading = true;
 	ui_err[0] = 0;
+}
+
+static bool tg_loading;
+static void request_tags(const char *search)
+{
+	char *body = api_build_tags(kind, &filt[kind], logged_in, search);
+	LightLock_Lock(&L);
+	tg_gen++;
+	free(tg_body);
+	tg_body = body;
+	tg_kind = kind;
+	snprintf(tg_search, sizeof tg_search, "%s", search ? search : "");
+	tg_pending = true;
+	tg_ready = false;
+	LightLock_Unlock(&L);
+	LightEvent_Signal(&wake);
+	tg_loading = true;
 }
 
 static void new_search(void)
@@ -1057,19 +1105,6 @@ static void keyboard_search(void)
 	}
 }
 
-static void keyboard_tag(void)
-{
-	SwkbdState kb;
-	char out[64];
-	swkbdInit(&kb, SWKBD_TYPE_WESTERN, 2, sizeof out - 1);
-	swkbdSetHintText(&kb, "Tag, e.g. Pokemon (blank = any)");
-	swkbdSetInitialText(&kb, filt[kind].tag);
-	if (swkbdInputText(&kb, out, sizeof out) == SWKBD_BUTTON_CONFIRM) {
-		snprintf(filt[kind].tag, sizeof filt[kind].tag, "%s", out);
-		sfx_play(S_SELECT);
-	}
-}
-
 static void keyboard_cookie(void)
 {
 	static char out[2048];
@@ -1322,13 +1357,7 @@ static void draw_bottom_browse(void)
 	// bottom bar
 	rect_grad_v(0, 204, 320, 36, rgba(P_BG, 0x00), rgba(P_BG, 0xf0));
 	button(B_SEARCH, I_SEARCH, filt[kind].query[0] ? "Edit" : "Find", filt[kind].query[0] ? 2 : 0);
-	Filters def;
-	filters_reset(&def);
-	def.nsfw = filt[kind].nsfw;
-	bool active = memcmp(&def, &filt[kind], sizeof def) != 0 && (filt[kind].sort || filt[kind].asc || filt[kind].created ||
-		filt[kind].ai || filt[kind].color || filt[kind].tag[0] || filt[kind].top_draw || filt[kind].top_frame ||
-		filt[kind].bot_draw || filt[kind].bot_frame || filt[kind].feat[0] || filt[kind].feat[1] || filt[kind].feat[2] ||
-		filt[kind].feat[3] || filt[kind].feat[4]);
+	bool active = filters_active(&filt[kind]);
 	if (src == SRC_TP) {
 		static const char *const lab[PLZ_SORT_COUNT] = { "New", "Top", "Liked" };
 		button(B_FILTER, I_FILTER, lab[plz_sort[kind]], 2);
@@ -1537,7 +1566,7 @@ static void draw_bottom_sfx(void)
 }
 
 // ================================================================ FILTER
-enum { R_SEARCH, R_SORT, R_ORDER, R_CREATED, R_TAG, R_COLOR, R_NSFW, R_AI, R_F0, R_F1, R_F2, R_F3, R_F4,
+enum { R_SEARCH, R_SORT, R_ORDER, R_CREATED, R_TAG, R_COLOR, R_NSFW, R_AI, R_FEAT,
 	R_TOPDRAW, R_TOPFRAME, R_BOTDRAW, R_BOTFRAME, R_RESET, R_NROWS };
 static int frows[R_NROWS], nfrows, fsel, fscroll;
 static bool fchanged;
@@ -1551,15 +1580,36 @@ static void build_rows(void)
 {
 	nfrows = 0;
 	for (int r = 0; r < R_NROWS; r++) {
-		if (kind != K_THEME && ((r >= R_F0 && r <= R_F4) || (r >= R_TOPDRAW && r <= R_BOTFRAME))) continue;
+		if (kind != K_THEME && (r == R_FEAT || (r >= R_TOPDRAW && r <= R_BOTFRAME))) continue;
 		frows[nfrows++] = r;
 	}
 	if (fsel >= nfrows) fsel = nfrows - 1;
 }
 
-static const char *TRI[3] = { "Any", "Yes", "No" };
 static const char *NSFW_L[3] = { "Hide", "Show", "Only" };
 static const char *AI_L[3] = { "Show", "Hide", "Only" };
+static const char *ORDER_L[2] = { "Descending", "Ascending" };
+
+static void tags_text(const Filters *f, char *out, size_t cap)
+{
+	out[0] = 0;
+	for (int i = 0; i < f->ntags; i++) {
+		size_t l = strlen(out);
+		snprintf(out + l, cap - l, "%s%s", i ? ", " : "", f->tag_name[i]);
+	}
+	if (!out[0]) snprintf(out, cap, "Any");
+}
+
+static void feat_text(const Filters *f, char *out, size_t cap)
+{
+	out[0] = 0;
+	for (int i = 0; i < F_COUNT; i++) {
+		if (!f->feat[i]) continue;
+		size_t l = strlen(out);
+		snprintf(out + l, cap - l, "%s%s%s", l ? ", " : "", f->feat[i] == TRI_NO ? "No " : "", FEATURE_LABEL[i]);
+	}
+	if (!out[0]) snprintf(out, cap, "Any");
+}
 
 static void row_text(int r, char *lab, size_t lc, char *val, size_t vc)
 {
@@ -1567,54 +1617,109 @@ static void row_text(int r, char *lab, size_t lc, char *val, size_t vc)
 	switch (r) {
 	case R_SEARCH: snprintf(lab, lc, "Search"); snprintf(val, vc, "%s", f->query[0] ? f->query : "-"); break;
 	case R_SORT: snprintf(lab, lc, "Sort by"); snprintf(val, vc, "%s", SORT_LABEL[f->sort]); break;
-	case R_ORDER: snprintf(lab, lc, "Order"); snprintf(val, vc, "%s", f->asc ? "Ascending" : "Descending"); break;
+	case R_ORDER: snprintf(lab, lc, "Order"); snprintf(val, vc, "%s", ORDER_L[f->asc]); break;
 	case R_CREATED: snprintf(lab, lc, "Created"); snprintf(val, vc, "%s", CREATED_LABEL[f->created]); break;
-	case R_TAG: snprintf(lab, lc, "Tag"); snprintf(val, vc, "%s", f->tag[0] ? f->tag : "Any"); break;
+	case R_TAG: snprintf(lab, lc, f->ntags > 1 ? "Tags (%d)" : "Tags", f->ntags); tags_text(f, val, vc); break;
 	case R_COLOR: snprintf(lab, lc, "Color"); snprintf(val, vc, "%s", COLOR_LABEL[f->color]); break;
 	case R_NSFW: snprintf(lab, lc, "Adult content"); snprintf(val, vc, "%s", logged_in ? NSFW_L[f->nsfw] : "Log in first"); break;
 	case R_AI: snprintf(lab, lc, "AI-generated content"); snprintf(val, vc, "%s", AI_L[f->ai]); break;
+	case R_FEAT: snprintf(lab, lc, "Music, cursor & extras"); feat_text(f, val, vc); break;
 	case R_TOPDRAW: snprintf(lab, lc, "Top draw type"); snprintf(val, vc, "%s", TOP_DRAW[f->top_draw]); break;
 	case R_TOPFRAME: snprintf(lab, lc, "Top frame type"); snprintf(val, vc, "%s", TOP_FRAME[f->top_frame]); break;
 	case R_BOTDRAW: snprintf(lab, lc, "Bottom draw type"); snprintf(val, vc, "%s", BOT_DRAW[f->bot_draw]); break;
 	case R_BOTFRAME: snprintf(lab, lc, "Bottom frame type"); snprintf(val, vc, "%s", BOT_FRAME[f->bot_frame]); break;
 	case R_RESET: snprintf(lab, lc, "Reset all filters"); val[0] = 0; break;
-	default: snprintf(lab, lc, "%s", FEATURE_LABEL[r - R_F0]); snprintf(val, vc, "%s", TRI[f->feat[r - R_F0]]); break;
 	}
+}
+
+static bool row_is_default(const Filters *f, int r)
+{
+	switch (r) {
+	case R_SEARCH: return !f->query[0];
+	case R_SORT: return f->sort == 0;
+	case R_ORDER: return !f->asc;
+	case R_CREATED: return !f->created;
+	case R_TAG: return !f->ntags;
+	case R_COLOR: return !f->color;
+	case R_AI: return !f->ai;
+	case R_FEAT: for (int i = 0; i < F_COUNT; i++) if (f->feat[i]) return false; return true;
+	case R_TOPDRAW: return !f->top_draw;
+	case R_TOPFRAME: return !f->top_frame;
+	case R_BOTDRAW: return !f->bot_draw;
+	case R_BOTFRAME: return !f->bot_frame;
+	default: return true;
+	}
+}
+
+static bool filters_active(const Filters *f)
+{
+	for (int r = R_SORT; r < R_RESET; r++)
+		if (r != R_NSFW && !row_is_default(f, r)) return true;
+	return false;
 }
 
 static int cyc(int v, int n, int d) { return ((v + d) % n + n) % n; }
 
-static void row_change(int r, int d)
+// single-choice rows: value pointer and number of choices
+static int *row_choice(int r, int *n)
 {
 	Filters *f = &filt[kind];
 	switch (r) {
-	case R_SEARCH: want_kb_search = true; return; // the keyboard opens after this frame
-	case R_SORT: f->sort = cyc(f->sort, f->query[0] ? SORT_COUNT : SORT_COUNT - 1, d); break;
-	case R_ORDER: f->asc = !f->asc; break;
-	case R_CREATED: f->created = cyc(f->created, 5, d); break;
-	case R_TAG: {
-		// cycle through the site's popular tags; Y types any tag
-		int cur = -1;
-		for (int i = 0; i < NPOPTAGS; i++) if (!strcmp(f->tag, POPULAR_TAGS[i])) cur = i;
-		cur = cyc(cur + 1, NPOPTAGS + 1, d) - 1;
-		snprintf(f->tag, sizeof f->tag, "%s", cur < 0 ? "" : POPULAR_TAGS[cur]);
-		break;
+	case R_SORT: *n = f->query[0] ? SORT_COUNT : SORT_COUNT - 1; return &f->sort;
+	case R_ORDER: *n = 2; return &f->asc;
+	case R_CREATED: *n = 5; return &f->created;
+	case R_COLOR: *n = NCOLORS; return &f->color;
+	case R_NSFW: *n = 3; return &f->nsfw;
+	case R_AI: *n = 3; return &f->ai;
+	case R_TOPDRAW: *n = 5; return &f->top_draw;
+	case R_TOPFRAME: *n = 4; return &f->top_frame;
+	case R_BOTDRAW: *n = 4; return &f->bot_draw;
+	case R_BOTFRAME: *n = 6; return &f->bot_frame;
+	default: return NULL;
 	}
-	case R_COLOR: f->color = cyc(f->color, NCOLORS, d); break;
-	case R_NSFW:
-		if (!logged_in) { sfx_play(S_ERROR); toast("Log in (Menu > Account) to see adult content", C_AMBER); return; }
-		f->nsfw = cyc(f->nsfw, 3, d);
-		break;
-	case R_AI: f->ai = cyc(f->ai, 3, d); break;
-	case R_TOPDRAW: f->top_draw = cyc(f->top_draw, 5, d); break;
-	case R_TOPFRAME: f->top_frame = cyc(f->top_frame, 4, d); break;
-	case R_BOTDRAW: f->bot_draw = cyc(f->bot_draw, 4, d); break;
-	case R_BOTFRAME: f->bot_frame = cyc(f->bot_frame, 6, d); break;
-	case R_RESET: { int n = f->nsfw; filters_reset(f); f->nsfw = n; break; }
-	default: f->feat[r - R_F0] = cyc(f->feat[r - R_F0], 3, d); break;
+}
+
+static const char *choice_label(int r, int i)
+{
+	switch (r) {
+	case R_SORT: return SORT_LABEL[i];
+	case R_ORDER: return ORDER_L[i];
+	case R_CREATED: return CREATED_LABEL[i];
+	case R_COLOR: return COLOR_LABEL[i];
+	case R_NSFW: return NSFW_L[i];
+	case R_AI: return AI_L[i];
+	case R_TOPDRAW: return TOP_DRAW[i];
+	case R_TOPFRAME: return TOP_FRAME[i];
+	case R_BOTDRAW: return BOT_DRAW[i];
+	case R_BOTFRAME: return BOT_FRAME[i];
+	default: return "";
+	}
+}
+
+static void open_pick(int r);
+
+// D-pad left/right on a row: step through its choices without opening the picker
+static void row_change(int r, int d)
+{
+	Filters *f = &filt[kind];
+	if (r == R_NSFW && !logged_in) { sfx_play(S_ERROR); toast("Log in (Menu > Account) to see adult content", C_AMBER); return; }
+	if (r == R_RESET) { int n = f->nsfw; filters_reset(f); f->nsfw = n; }
+	else {
+		int n, *v = row_choice(r, &n);
+		if (!v) return;
+		*v = cyc(*v, n, d);
 	}
 	fchanged = true;
 	sfx_play(S_TOGGLE);
+}
+
+// A / tap on a row
+static void row_activate(int r)
+{
+	if (r == R_SEARCH) { want_kb_search = true; return; } // the keyboard opens after this frame
+	if (r == R_RESET) { row_change(r, 1); return; }
+	if (r == R_NSFW && !logged_in) { row_change(r, 1); return; }
+	open_pick(r);
 }
 
 static void open_filter(void)
@@ -1654,7 +1759,7 @@ static void draw_top_filter(void)
 	top_header(crumb);
 	icon(I_FILTER, 22, 44, 16, C_GREEN_L);
 	text(36, 34, 0.75f, C_TEXT, 0, "Search & Filter");
-	char m[64], c[32];
+	char m[200], c[32];
 	fmt_count(total, c, sizeof c);
 	snprintf(m, sizeof m, "%s results with the last search", c);
 	text(14, 60, 0.46f, C_DIM, 0, m);
@@ -1664,39 +1769,24 @@ static void draw_top_filter(void)
 	text(14, y, 0.45f, C_DIM2, 0, "Active:");
 	x = 62;
 	int shown = 0;
-	char lab[48], val[64];
+	char lab[48], val[200];
 	for (int i = 0; i < nfrows; i++) {
 		int r = frows[i];
-		if (r == R_RESET || r == R_NSFW) continue;
+		if (r == R_RESET || r == R_NSFW || row_is_default(f, r)) continue;
 		row_text(r, lab, sizeof lab, val, sizeof val);
-		bool def = (r == R_SEARCH && !f->query[0]) || (r == R_SORT && f->sort == 0) || (r == R_ORDER && !f->asc) ||
-			(r == R_CREATED && !f->created) || (r == R_TAG && !f->tag[0]) || (r == R_COLOR && !f->color) ||
-			(r == R_AI && !f->ai) || (r == R_TOPDRAW && !f->top_draw) || (r == R_TOPFRAME && !f->top_frame) ||
-			(r == R_BOTDRAW && !f->bot_draw) || (r == R_BOTFRAME && !f->bot_frame) ||
-			(r >= R_F0 && r <= R_F4 && !f->feat[r - R_F0]);
-		if (def) continue;
 		snprintf(m, sizeof m, "%s: %s", lab, val);
 		float cw = text_w(0.4f, m) + 10;
+		if (cw > 376) cw = 376;
 		if (x + cw > 390) { x = 14; y += 17; }
-		if (y > 150) break;
+		if (y > 180) break;
 		chip(x, y, m, rgba(P_ACC_DARK, 255), C_GREEN_L, &w);
 		x += w + 4;
 		shown++;
 	}
 	if (!shown) text(62, y, 0.45f, C_DIM, 0, "none - showing everything");
-	y += 26;
-	text(14, y, 0.45f, C_DIM2, 0, "Popular tags:");
-	x = 100;
-	for (int i = 0; i < NPOPTAGS && y < 200; i++) {
-		float cw = text_w(0.4f, POPULAR_TAGS[i]) + 10;
-		if (x + cw > 390) { x = 14; y += 17; }
-		bool on = !strcmp(f->tag, POPULAR_TAGS[i]);
-		chip(x, y, POPULAR_TAGS[i], on ? C_GREEN : C_CARD2, C_TEXT, &w);
-		x += w + 4;
-	}
 	rect(0, 214, 400, 26, rgba(P_BG, 0xe0));
 	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter,
-	     G_DPAD " choose/change   " G_A " change   " G_Y " type text   " G_B " apply & back");
+	     G_DPAD " choose   " G_A " open the choices   " G_L "/" G_R " quick change   " G_B " apply & back");
 	draw_toast(190);
 }
 
@@ -1708,7 +1798,7 @@ static void draw_bottom_filter(void)
 	button(B_F_DONE, I_CHECK, "Apply", 1);
 	if (fsel < fscroll) fscroll = fsel;
 	if (fsel >= fscroll + FR_VIS + 1) fscroll = fsel - FR_VIS;
-	char lab[48], val[64];
+	char lab[48], val[200];
 	for (int i = fscroll; i < nfrows && i < fscroll + FR_VIS + 1; i++) {
 		int r = frows[i];
 		float y = FR_TOP + (i - fscroll) * FR_H;
@@ -1716,7 +1806,7 @@ static void draw_bottom_filter(void)
 		rrect(4, y, 312, FR_H - 3, 9, s ? rgba(P_ACC_DARK, 255) : C_CARD);
 		if (s) rrect(4, y, 4, FR_H - 3, 2, C_GREEN);
 		row_text(r, lab, sizeof lab, val, sizeof val);
-		text(14, y + 4, 0.47f, r == R_RESET ? C_RED : C_TEXT, 0, lab);
+		text_fit(14, y + 4, 0.47f, r == R_RESET ? C_RED : C_TEXT, 0, 150, lab);
 		if (val[0]) {
 			float vw = text_w(0.45f, val) + 16;
 			if (vw > 150) vw = 150;
@@ -1734,7 +1824,355 @@ static void draw_bottom_filter(void)
 		rrect(316, ty, 3, th, 1.5f, C_LINE);
 	}
 	rect(0, 214, 320, 26, rgba(P_BG, 0xe0));
-	text(160, 219, 0.42f, C_DIM, C2D_AlignCenter, "Tap a row to change it   " G_L "/" G_R " change back/forward");
+	text(160, 219, 0.42f, C_DIM, C2D_AlignCenter, "Tap a row to see all its choices");
+}
+
+// ---------------------------------------------------------------- choice picker (one filter row)
+// Shows every choice of a row at once as chips. Tags and extras take several at a time.
+enum { PO_CHOICE, PO_FEAT, PO_TAG_ON, PO_TAG, PO_SEARCH, PO_CLEAR, PO_ALL };
+typedef struct { int type, idx, state; char label[64]; u32 dot; float x, y, w; } PickOpt;
+#define PK_MAX 80
+#define PK_TOP 30
+#define PK_BOT 210
+#define PK_CH 24
+static PickOpt pk[PK_MAX];
+static int pk_n, pk_row, pk_sel;
+static float pk_scroll, pk_content_h, pk_ty0, pk_scroll0;
+static bool pk_touch, pk_dragged;
+static char pk_search[TAG_LEN];
+static TagOpt pk_tags[64];
+static int pk_ntags;
+static char pk_err[96];
+static float pk_refresh_at = -1;     // tag suggestions follow the chosen tags (after a short pause)
+static bool want_kb_tag;
+
+static bool pk_multi(void) { return pk_row == R_TAG || pk_row == R_FEAT; }
+
+static void pk_build(void)
+{
+	Filters *f = &filt[kind];
+	pk_n = 0;
+	PickOpt *o;
+#define ADD(t, i, st, ...) do { if (pk_n < PK_MAX) { o = &pk[pk_n++]; memset(o, 0, sizeof *o); o->type = t; o->idx = i; o->state = st; snprintf(o->label, sizeof o->label, __VA_ARGS__); } } while (0)
+	if (pk_row == R_TAG) {
+		ADD(PO_SEARCH, 0, 3, "Search all tags...");
+		if (pk_search[0]) ADD(PO_ALL, 0, 3, "Show suggested tags");
+		if (f->ntags) ADD(PO_CLEAR, 0, 3, "Clear tags");
+		for (int i = 0; i < f->ntags; i++) ADD(PO_TAG_ON, i, 1, "%s", f->tag_name[i]);
+		for (int i = 0; i < pk_ntags; i++) {
+			bool on = false;
+			for (int j = 0; j < f->ntags && !on; j++) on = !strcmp(f->tag_key[j], pk_tags[i].key);
+			if (on) continue;
+			ADD(PO_TAG, i, 0, "%s", pk_tags[i].name);
+		}
+	} else if (pk_row == R_FEAT) {
+		for (int i = 0; i < F_COUNT; i++) {
+			ADD(PO_FEAT, i, f->feat[i] == TRI_YES ? 1 : f->feat[i] == TRI_NO ? 2 : 0, "%s%s",
+			    f->feat[i] == TRI_NO ? "No " : "", FEATURE_LABEL[i]);
+		}
+	} else {
+		int n, *v = row_choice(pk_row, &n);
+		for (int i = 0; v && i < n; i++) {
+			ADD(PO_CHOICE, i, *v == i, "%s", choice_label(pk_row, i));
+			if (pk_row == R_COLOR && i) o->dot = rgba(COLOR_RGB[i], 255);
+		}
+	}
+#undef ADD
+	// flow layout
+	float x = 6, y = 0;
+	for (int i = 0; i < pk_n; i++) {
+		PickOpt *p = &pk[i];
+		float w = text_w(0.5f, p->label) + 20 + (p->dot ? 16 : 0);
+		if (w > 300) w = 300;
+		if (x + w > 314 && x > 6) { x = 6; y += PK_CH + 5; }
+		p->x = x; p->y = y; p->w = w;
+		x += w + 5;
+	}
+	pk_content_h = pk_n ? y + PK_CH : 0;
+	if (pk_sel >= pk_n) pk_sel = pk_n ? pk_n - 1 : 0;
+}
+
+static void pk_request(void)
+{
+	request_tags(pk_search);
+	pk_refresh_at = -1;
+}
+
+static void open_pick(int r)
+{
+	pk_row = r;
+	pk_scroll = 0;
+	pk_sel = 0;
+	pk_err[0] = 0;
+	if (r == R_TAG) {
+		pk_search[0] = 0;
+		pk_ntags = 0;
+		pk_request();
+	} else {
+		int n, *v = row_choice(r, &n);
+		if (v) pk_sel = *v;
+	}
+	pk_build();
+	mode = M_PICK;
+	sfx_play(S_OPEN);
+}
+
+static void close_pick(void)
+{
+	mode = M_FILTER;
+	sfx_play(S_BACK);
+}
+
+static void tag_add(const char *key, const char *name)
+{
+	Filters *f = &filt[kind];
+	for (int j = 0; j < f->ntags; j++) if (!strcmp(f->tag_key[j], key)) return;
+	if (f->ntags >= MAX_TAGS) { sfx_play(S_ERROR); toast("That's the most tags at once (8)", C_AMBER); return; }
+	snprintf(f->tag_key[f->ntags], TAG_LEN, "%s", key);
+	snprintf(f->tag_name[f->ntags], TAG_LEN, "%s", name);
+	f->ntags++;
+}
+
+static void tag_remove(int i)
+{
+	Filters *f = &filt[kind];
+	if (i < 0 || i >= f->ntags) return;
+	for (int j = i; j + 1 < f->ntags; j++) {
+		memcpy(f->tag_key[j], f->tag_key[j + 1], TAG_LEN);
+		memcpy(f->tag_name[j], f->tag_name[j + 1], TAG_LEN);
+	}
+	f->ntags--;
+	memset(f->tag_key[f->ntags], 0, TAG_LEN);   // keep unused slots zero so filter changes compare cleanly
+	memset(f->tag_name[f->ntags], 0, TAG_LEN);
+}
+
+static void pk_activate(int i)
+{
+	if (i < 0 || i >= pk_n) return;
+	PickOpt *p = &pk[i];
+	Filters *f = &filt[kind];
+	switch (p->type) {
+	case PO_CHOICE: {
+		int n, *v = row_choice(pk_row, &n);
+		if (v) *v = p->idx;
+		fchanged = true;
+		sfx_play(S_SELECT);
+		mode = M_FILTER;   // one choice: done
+		return;
+	}
+	case PO_FEAT: f->feat[p->idx] = cyc(f->feat[p->idx], 3, 1); break;
+	case PO_TAG_ON: tag_remove(p->idx); pk_refresh_at = g_time + 0.7f; break;
+	case PO_TAG: tag_add(pk_tags[p->idx].key, pk_tags[p->idx].name); pk_refresh_at = g_time + 0.7f; break;
+	case PO_SEARCH: want_kb_tag = true; sfx_play(S_SELECT); return;
+	case PO_ALL: pk_search[0] = 0; pk_scroll = 0; pk_request(); break;
+	case PO_CLEAR: while (f->ntags) tag_remove(f->ntags - 1); pk_refresh_at = g_time + 0.3f; break;
+	}
+	fchanged = true;
+	sfx_play(S_TOGGLE);
+	pk_build();
+}
+
+static void keyboard_tag(void)
+{
+	SwkbdState kb;
+	char out[TAG_LEN];
+	swkbdInit(&kb, SWKBD_TYPE_WESTERN, 2, sizeof out - 1);
+	swkbdSetHintText(&kb, "Find tags, e.g. zelda (blank = suggestions)");
+	swkbdSetInitialText(&kb, pk_search);
+	if (swkbdInputText(&kb, out, sizeof out) == SWKBD_BUTTON_CONFIRM) {
+		snprintf(pk_search, sizeof pk_search, "%s", out);
+		pk_scroll = 0;
+		pk_sel = 0;
+		pk_ntags = 0;
+		pk_request();
+		pk_build();
+		sfx_play(S_SELECT);
+	}
+}
+
+static void pk_poll(void)
+{
+	if (pk_row != R_TAG) return;
+	LightLock_Lock(&L);
+	if (tg_ready) {
+		tg_ready = false;
+		tg_loading = false;
+		pk_ntags = tg_n;
+		memcpy(pk_tags, tg_opts, sizeof(TagOpt) * tg_n);
+		snprintf(pk_err, sizeof pk_err, "%s", tg_err);
+		LightLock_Unlock(&L);
+		pk_build();
+	} else {
+		LightLock_Unlock(&L);
+	}
+	if (pk_refresh_at > 0 && g_time >= pk_refresh_at && !pk_touch) {
+		pk_request();
+	}
+}
+
+static void pk_keep_visible(void)
+{
+	if (pk_sel < 0 || pk_sel >= pk_n) return;
+	float y = pk[pk_sel].y, h = PK_BOT - PK_TOP;
+	if (y - pk_scroll < 0) pk_scroll = y;
+	if (y + PK_CH - pk_scroll > h) pk_scroll = y + PK_CH - h;
+}
+
+static void pk_clamp(void)
+{
+	float maxs = pk_content_h - (PK_BOT - PK_TOP) + 4;
+	if (pk_scroll > maxs) pk_scroll = maxs;
+	if (pk_scroll < 0) pk_scroll = 0;
+}
+
+// D-pad up/down: the option in the row above/below that is closest horizontally
+static void pk_vert(int d)
+{
+	if (pk_sel >= pk_n) return;
+	float cy = pk[pk_sel].y, cx = pk[pk_sel].x + pk[pk_sel].w / 2, ty = -1;
+	for (int i = d > 0 ? pk_sel + 1 : pk_sel - 1; i >= 0 && i < pk_n; i += d)
+		if (pk[i].y != cy) { ty = pk[i].y; break; }
+	if (ty < 0) return;
+	int best = -1;
+	float bd = 1e9f;
+	for (int i = 0; i < pk_n; i++) {
+		if (pk[i].y != ty) continue;
+		float dd = fabsf(pk[i].x + pk[i].w / 2 - cx);
+		if (dd < bd) { bd = dd; best = i; }
+	}
+	if (best >= 0) { pk_sel = best; sfx_play(S_MOVE); }
+}
+
+static const char *pick_title(void)
+{
+	static char t[48], v[8];
+	row_text(pk_row, t, sizeof t, v, 1);
+	return t;
+}
+
+static void draw_top_pick(void)
+{
+	background(400, 240);
+	char crumb[96];
+	snprintf(crumb, sizeof crumb, "%s  /  Filter  /  %s", KIND_NAME[kind], pick_title());
+	top_header(crumb);
+	icon(I_FILTER, 22, 44, 16, C_GREEN_L);
+	text_fit(36, 34, 0.75f, C_TEXT, 0, 350, pick_title());
+	Filters *f = &filt[kind];
+	char m[400];
+	float y = 62;
+	if (pk_row == R_TAG) {
+		text(14, y, 0.46f, C_DIM, 0, pk_search[0] ? "Tags matching your search. Tap as many as you like - themes need all of them."
+		                                         : "Tags that go with your other filters, most used first. Pick several -");
+		if (!pk_search[0]) text(14, y + 15, 0.46f, C_DIM, 0, "results must have all of them. The list adapts to what you pick.");
+		y += 38;
+		snprintf(m, sizeof m, "Picked (%d/%d): ", f->ntags, MAX_TAGS);
+		size_t l = strlen(m);
+		if (f->ntags) tags_text(f, m + l, sizeof m - l); else snprintf(m + l, sizeof m - l, "none");
+		y += 15 * text_wrap(14, y, 0.48f, C_TEXT, 372, 4, m) + 8;
+		if (!logged_in) text_wrap(14, y, 0.42f, C_DIM2, 372, 2, "Log in (Menu > Account) with Adult content set to Show on Themezer to get adult tags too.");
+		else if (f->nsfw == 0) text_wrap(14, y, 0.42f, C_DIM2, 372, 2, "Adult tags are hidden. Set the Adult content filter to Show or Only to include them.");
+		else text(14, y, 0.42f, C_PINK, 0, f->nsfw == 2 ? "Showing tags from adult content only." : "Adult tags are included.");
+	} else if (pk_row == R_FEAT) {
+		text(14, y, 0.46f, C_DIM, 0, "Tap once: must have it. Tap again: must NOT have it. Again: any.");
+		y += 24;
+		feat_text(f, m, sizeof m);
+		text(14, y, 0.48f, C_TEXT, 0, "Now: ");
+		text_wrap(52, y, 0.48f, C_GREEN_L, 334, 4, m);
+	} else {
+		text(14, y, 0.46f, C_DIM, 0, "Tap one to pick it.");
+	}
+	rect(0, 214, 400, 26, rgba(P_BG, 0xe0));
+	text(200, 219, 0.42f, C_DIM, C2D_AlignCenter, pk_row == R_TAG ? G_DPAD " move   " G_A " pick   " G_Y " search tags   " G_X " clear   " G_B " done"
+	                                                              : G_DPAD " move   " G_A " pick   " G_B " done");
+	draw_toast(190);
+}
+
+static Rect B_PK_DONE = { 236, 2, 82, 24 };
+
+static void draw_bottom_pick(void)
+{
+	background(320, 240);
+	pk_clamp();
+	for (int i = 0; i < pk_n; i++) {
+		PickOpt *p = &pk[i];
+		float y = PK_TOP + 2 + p->y - pk_scroll;
+		if (y + PK_CH < PK_TOP || y > PK_BOT) continue;
+		bool s = i == pk_sel;
+		u32 bg = p->state == 1 ? C_GREEN_D : p->state == 2 ? rgba(0x7f1d1d, 255) : C_CARD2;
+		if (p->state == 3) bg = C_CARD;
+		rrect(p->x, y, p->w, PK_CH, 12, bg);
+		if (s) rframe(p->x - 1, y - 1, p->w + 2, PK_CH + 2, 13, 2, C_GREEN_L, bg);
+		else if (p->state == 3) rframe(p->x, y, p->w, PK_CH, 12, 1.2f, C_GREEN, bg);
+		float tx = p->x + 10;
+		if (p->dot) { circle(tx + 5, y + PK_CH / 2, 6, p->dot); tx += 16; }
+		u32 fg = p->state == 3 ? C_GREEN_L : C_TEXT;
+		text_fit(tx, y + 3.5f, 0.5f, fg, 0, p->x + p->w - tx - 8, p->label);
+	}
+	if (pk_row == R_TAG && pk_n <= 3) {
+		float y = PK_TOP + 2 + pk_content_h + 30 - pk_scroll;
+		if (tg_loading) { spinner(140, y + 8, 8, C_GREEN); text(156, y, 0.46f, C_TEXT, 0, "Loading tags"); }
+		else text_wrap(14, y, 0.46f, C_DIM, 292, 3, pk_err[0] ? pk_err : pk_search[0] ? "No tags match that." : "No tags here - loosen the other filters.");
+	} else if (pk_row == R_TAG && tg_loading) {
+		spinner(306, 14, 6, C_GREEN);
+	}
+	// header over the scrolled chips
+	rect(0, 0, 320, PK_TOP - 1, rgba(P_BG, 0xf4));
+	text_fit(10, 5, 0.58f, C_TEXT, 0, 220, pick_title());
+	button(B_PK_DONE, I_CHECK, "Done", 1);
+	// scrollbar
+	float vis = PK_BOT - PK_TOP;
+	if (pk_content_h > vis) {
+		float th = vis * vis / pk_content_h, ty = PK_TOP + vis * pk_scroll / pk_content_h;
+		rrect(316, ty, 3, th, 1.5f, C_LINE);
+	}
+	rect(0, 214, 320, 26, rgba(P_BG, 0xe0));
+	text(160, 219, 0.42f, C_DIM, C2D_AlignCenter, pk_multi() ? "Tap to pick several   drag to scroll" : "Tap a choice");
+}
+
+static void pick_input(u32 down, u32 rep, u32 held, touchPosition tp)
+{
+	pk_poll();
+	int old = pk_sel;
+	if ((rep & KEY_RIGHT) && pk_sel + 1 < pk_n) pk_sel++;
+	if ((rep & KEY_LEFT) && pk_sel > 0) pk_sel--;
+	if (pk_sel != old) sfx_play(S_MOVE);
+	if (rep & KEY_DOWN) pk_vert(1);
+	if (rep & KEY_UP) pk_vert(-1);
+	if (pk_sel != old) pk_keep_visible();
+	if (down & KEY_A) pk_activate(pk_sel);
+	if (pk_row == R_TAG && (down & KEY_Y)) want_kb_tag = true;
+	if (pk_row == R_TAG && (down & KEY_X) && filt[kind].ntags) {
+		for (int i = 0; i < pk_n; i++) if (pk[i].type == PO_CLEAR) { pk_activate(i); break; }
+	}
+	if (down & KEY_B) { close_pick(); return; }
+	// touch: tap picks, drag scrolls
+	if (down & KEY_TOUCH) {
+		if (hit(B_PK_DONE, tp)) { close_pick(); return; }
+		pk_touch = tp.py >= PK_TOP && tp.py < PK_BOT;
+		pk_dragged = false;
+		pk_ty0 = tp.py;
+		pk_scroll0 = pk_scroll;
+	} else if ((held & KEY_TOUCH) && pk_touch) {
+		if (fabsf(tp.py - pk_ty0) > 6) pk_dragged = true;
+		if (pk_dragged) { pk_scroll = pk_scroll0 - (tp.py - pk_ty0); pk_clamp(); }
+	}
+	static touchPosition prev;
+	if (!(held & KEY_TOUCH) && pk_touch) {
+		pk_touch = false;
+		if (!pk_dragged) {
+			float cy = prev.py - PK_TOP - 2 + pk_scroll;
+			for (int i = 0; i < pk_n; i++) {
+				PickOpt *p = &pk[i];
+				if (prev.px >= p->x && prev.px < p->x + p->w && cy >= p->y && cy < p->y + PK_CH) {
+					pk_sel = i;
+					pk_activate(i);
+					break;
+				}
+			}
+		}
+	}
+	if (held & KEY_TOUCH) prev = tp;
 }
 
 // ================================================================ QUEUE
@@ -1900,17 +2338,19 @@ static void draw_bottom_menu(void)
 {
 	background(320, 240);
 	text(10, 5, 0.58f, C_TEXT, 0, "Menu & settings");
-	// always-visible update button, bright amber; pulses when a new version is out
+	// always-visible update button: theme accent like "Apply"; turns green (and pulses) when a new version is out
 	{
 		bool avail = g_up.state == UP_AVAILABLE, done = g_up.state == UP_DONE;
-		float pulse = avail ? 0.5f + 0.5f * sinf(g_time * 5) : 0;
-		if (avail) rrect(B_M_UPD.x - 2, B_M_UPD.y - 2, B_M_UPD.w + 4, B_M_UPD.h + 4, 14, C2D_Color32(255, 200, 60, (u8)(90 + 120 * pulse)));
-		rrect2(B_M_UPD.x, B_M_UPD.y, B_M_UPD.w, B_M_UPD.h, 12, C2D_Color32(255, 196, 52, 255), C2D_Color32(234, 120, 20, 255));
 		const char *lab = avail ? "Update now!" : done ? "Restart app" : update_busy() ? "Checking..." : "Updates";
-		u32 dark = C2D_Color32(40, 22, 4, 255);
-		icon(I_DOWNLOAD, B_M_UPD.x + 14, B_M_UPD.y + 12, 11, dark);
-		text_fit(B_M_UPD.x + 24, B_M_UPD.y + 4, 0.5f, dark, 0, B_M_UPD.w - 30, lab);
-		if (avail) { circle(B_M_UPD.x + B_M_UPD.w - 4, B_M_UPD.y + 3, 5, C_RED); }
+		if (avail || done) {
+			float pulse = avail ? 0.5f + 0.5f * sinf(g_time * 5) : 0;
+			if (avail) rrect(B_M_UPD.x - 2, B_M_UPD.y - 2, B_M_UPD.w + 4, B_M_UPD.h + 4, 14, C2D_Color32(52, 211, 153, (u8)(70 + 110 * pulse)));
+			rrect2(B_M_UPD.x, B_M_UPD.y, B_M_UPD.w, B_M_UPD.h, 12, C2D_Color32(52, 211, 153, 255), C2D_Color32(5, 150, 105, 255));
+			icon(I_DOWNLOAD, B_M_UPD.x + 14, B_M_UPD.y + 12, 11, C_TEXT);
+			text_fit(B_M_UPD.x + 24, B_M_UPD.y + 4, 0.5f, C_TEXT, 0, B_M_UPD.w - 30, lab);
+		} else {
+			button(B_M_UPD, I_DOWNLOAD, lab, 1);
+		}
 	}
 	static const int ic[MI_COUNT] = { I_HEART, I_CHECK, I_DOWNLOAD, I_USER, I_STAR, I_SOUND, I_SOUND, I_MUSIC, I_BADGE, I_HEART, I_INFO, I_EXIT };
 	if (msel < mscroll) mscroll = msel;
@@ -2569,7 +3009,7 @@ int main(int argc, char **argv)
 		hidTouchRead(&tp);
 		if (held & KEY_TOUCH) last_tp = tp;
 		(void)last_tp;
-		bool want_search = false, want_tag = false, want_cookie = false;
+		bool want_search = false, want_cookie = false;
 
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 
@@ -2584,6 +3024,7 @@ int main(int argc, char **argv)
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_shots", F_OK) == 0) at_step = 300;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_history", F_OK) == 0) at_step = 310;
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_ui", F_OK) == 0) at_step = 320;
+			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_pick", F_OK) == 0) at_step = 330;
 #ifdef PLAZA
 			if (at_step == 0 && at_frames == 1 && access(APP_DIR "/autotest_plaza", F_OK) == 0) { switch_source(); at_step = 18; at_frames = 0; }
 #endif
@@ -2617,6 +3058,23 @@ int main(int argc, char **argv)
 				if (at_frames == 60 * 4 + 5) open_about_link(1);
 				if (at_frames == 60 * 5) { at_dump("about_patreon"); about_link = 0; }
 				if (at_frames == 60 * 5 + 20) { at_dump("about_github"); at_log("done%s", ""); quit = true; }
+				break;
+			case 330: // filter pickers: tags (pick two), extras, color, then the filtered results
+				if (at_frames == 2) { mode = M_BROWSE; kind = K_THEME; filters_reset(&filt[kind]); filt[kind].nsfw = 1; new_search(); }
+				if (at_frames == 60 * 3) { open_filter(); fsel = 4; }
+				if (at_frames == 60 * 3 + 10) at_dump("pk_filter");
+				if (at_frames == 60 * 3 + 12) row_activate(R_TAG);
+				if (at_frames == 60 * 8) { at_dump("pk_tags"); at_log("tags loaded: %s", pk_err); pk_activate(3); }
+				if (at_frames == 60 * 8 + 2) { for (int i = 0; i < pk_n; i++) if (pk[i].type == PO_TAG) { pk_activate(i); break; } }
+				if (at_frames == 60 * 12) { pk_sel = 6; at_dump("pk_tags2"); close_pick(); }
+				if (at_frames == 60 * 12 + 5) { fsel = 8; row_activate(R_FEAT); pk_activate(0); pk_activate(4); pk_activate(4); }
+				if (at_frames == 60 * 13) { at_dump("pk_feat"); close_pick(); row_activate(R_COLOR); }
+				if (at_frames == 60 * 14) { at_dump("pk_color"); pk_activate(6); }
+				if (at_frames == 60 * 14 + 5) { at_dump("pk_filter2"); filt[kind].color = 0; close_filter(); }
+				if (at_frames == 60 * 22) { char m[160]; snprintf(m, sizeof m, "%d results, %d tags", total, filt[kind].ntags); at_log("filtered: %s", m); at_dump("pk_results"); }
+				if (at_frames == 60 * 22 + 5) { mode = M_MENU; msel = 0; }
+				if (at_frames == 60 * 23) { at_dump("pk_menu"); g_up.state = UP_AVAILABLE; }
+				if (at_frames == 60 * 23 + 20) { at_dump("pk_menu_avail"); at_log("done%s", ""); quit = true; }
 				break;
 			case 200: // updater: GitHub check, then install a .cia from the SD card
 				if (at_frames == 2) open_update();
@@ -2817,24 +3275,21 @@ int main(int argc, char **argv)
 			if ((rep & KEY_DOWN) && fsel + 1 < nfrows) fsel++;
 			if ((rep & KEY_UP) && fsel > 0) fsel--;
 			if (fsel != old) sfx_play(S_MOVE);
-			if (down & KEY_A) row_change(frows[fsel], +1);
-			if (rep & (KEY_RIGHT | KEY_R)) { if (frows[fsel] != R_SEARCH && frows[fsel] != R_RESET) row_change(frows[fsel], +1); }
-			if (rep & (KEY_LEFT | KEY_L)) { if (frows[fsel] != R_SEARCH && frows[fsel] != R_RESET) row_change(frows[fsel], -1); }
-			if (down & KEY_Y) { if (frows[fsel] == R_TAG) want_tag = true; else if (frows[fsel] == R_SEARCH) want_search = true; }
+			if (down & KEY_A) row_activate(frows[fsel]);
+			if (rep & (KEY_RIGHT | KEY_R)) row_change(frows[fsel], +1);
+			if (rep & (KEY_LEFT | KEY_L)) row_change(frows[fsel], -1);
+			if ((down & KEY_Y) && frows[fsel] == R_SEARCH) want_search = true;
 			if (down & KEY_B) close_filter();
 			if (down & KEY_TOUCH) {
 				if (hit(B_F_DONE, tp)) close_filter();
 				else if (tp.py >= FR_TOP && tp.py < FR_TOP + (FR_VIS + 1) * FR_H) {
 					int i = fscroll + (tp.py - FR_TOP) / FR_H;
-					if (i < nfrows) {
-						fsel = i;
-						if (frows[i] == R_TAG && tp.px < 160) want_tag = true;
-						else row_change(frows[i], +1);
-					}
+					if (i < nfrows) { fsel = i; row_activate(frows[i]); }
 				}
 			}
 			break;
 		}
+		case M_PICK: pick_input(down, rep, held, tp); break;
 		case M_QUEUE: {
 			int n;
 			dl_lock();
@@ -2994,6 +3449,7 @@ int main(int argc, char **argv)
 		case M_DETAIL: draw_top_detail(); break;
 		case M_FULL: draw_top_full(); break;
 		case M_FILTER: draw_top_filter(); break;
+		case M_PICK: draw_top_pick(); break;
 		case M_QUEUE: draw_top_queue(); break;
 		case M_MENU: draw_top_menu(); break;
 		case M_LIST: draw_top_list(); break;
@@ -3009,6 +3465,7 @@ int main(int argc, char **argv)
 		case M_DETAIL: draw_bottom_detail(); break;
 		case M_FULL: draw_bottom_full(); break;
 		case M_FILTER: draw_bottom_filter(); break;
+		case M_PICK: draw_bottom_pick(); break;
 		case M_QUEUE: draw_bottom_queue(); break;
 		case M_MENU: draw_bottom_menu(); break;
 		case M_LIST: draw_bottom_list(); break;
@@ -3023,7 +3480,7 @@ int main(int argc, char **argv)
 
 		if (want_kb_search) { want_search = true; want_kb_search = false; }
 		if (want_search) { if (mode == M_FILTER) { mode = M_BROWSE; keyboard_search(); } else keyboard_search(); }
-		if (want_tag) keyboard_tag();
+		if (want_kb_tag) { want_kb_tag = false; keyboard_tag(); }
 		if (want_cookie) keyboard_cookie();
 	}
 
@@ -3031,7 +3488,7 @@ int main(int argc, char **argv)
 	pair_stop();
 	update_exit();
 	LightLock_Lock(&L);
-	s_gen++; one_gen++; pv_gen++; fl_gen++; bg_gen++; sx_gen++; view_gen++; pf_gen++;
+	s_gen++; one_gen++; tg_gen++; pv_gen++; fl_gen++; bg_gen++; sx_gen++; view_gen++; pf_gen++;
 	LightLock_Unlock(&L);
 	kick();
 	if (th) { threadJoin(th, U64_MAX); threadFree(th); }
